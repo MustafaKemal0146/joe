@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -19,16 +21,32 @@ import (
 
 // siteList bir kullanıcı adı site listesi kaynağıdır. Listeler lisansları nedeniyle depoya gömülmez;
 // kullanıcı isteğiyle indirilir.
+//
+// Listeler belirli bir commit'e sabitlenir ve indirilen dosyanın SHA-256 özeti doğrulanır: kaynak deponun ana
+// dalına sonradan giren bir değişiklik (yanlışlıkla ya da kötü niyetle eklenmiş site tanımları) habersizce
+// taramaya karışmaz. Listeyi güncellemek bilinçli bir iştir: Commit ve SHA256 birlikte değiştirilir
+// (README, "OSINT site listelerini güncellemek").
 type siteList struct {
-	ID, Name, URL, License string
-	Format                 scan.ListFormat
-	DefaultLimit           int // taramada varsayılan en çok site (0: hepsi); popülerliğe göre
+	ID, Name, License string
+	Repo, Path        string // GitHub deposu (sahip/ad) ve dosya yolu
+	Commit            string // sabitlenen commit
+	SHA256            string // o commit'teki dosyanın özeti
+	Format            scan.ListFormat
+	DefaultLimit      int // taramada varsayılan en çok site (0: hepsi); popülerliğe göre
+}
+
+// URL sabitlenen sürümün değişmez adresidir.
+func (l siteList) URL() string {
+	return "https://raw.githubusercontent.com/" + l.Repo + "/" + l.Commit + "/" + l.Path
 }
 
 var siteLists = []siteList{
-	{"wmn", "WhatsMyName", DefaultSiteListURL, "CC BY-SA 4.0", scan.FormatWMN, 0},
-	{"sherlock", "Sherlock", "https://raw.githubusercontent.com/sherlock-project/sherlock/master/sherlock_project/resources/data.json", "MIT", scan.FormatSherlock, 0},
-	{"maigret", "Maigret", "https://raw.githubusercontent.com/soxoj/maigret/main/maigret/resources/data.json", "MIT", scan.FormatMaigret, 1500},
+	{ID: "wmn", Name: "WhatsMyName", License: "CC BY-SA 4.0", Repo: "WebBreacher/WhatsMyName", Path: "wmn-data.json",
+		Commit: "abcb19d6809f0e963e353819c571133b45b6a106", SHA256: "a8b8385bee4b4c79f1fcdd458749ec89ba9d8dab94230353d09020b90b436324", Format: scan.FormatWMN},
+	{ID: "sherlock", Name: "Sherlock", License: "MIT", Repo: "sherlock-project/sherlock", Path: "sherlock_project/resources/data.json",
+		Commit: "7100e79a139ff6c487de454309f6ae13d2ca00cb", SHA256: "3b643c7c7efd595c63ecef5c2f46af90f8e49655c3e7ac503d437b0cfdce9078", Format: scan.FormatSherlock},
+	{ID: "maigret", Name: "Maigret", License: "MIT", Repo: "soxoj/maigret", Path: "maigret/resources/data.json",
+		Commit: "a51a53a6a9c60fbe097a85bce24385c8e3e70afe", SHA256: "d1fe3eeb24ee8a88a399d7d4c94ecff1c4bc16a05fdc23d5069f664ba05df220", Format: scan.FormatMaigret, DefaultLimit: 1500},
 }
 
 func findList(id string) (siteList, bool) {
@@ -43,9 +61,9 @@ func findList(id string) (siteList, bool) {
 	return siteList{}, false
 }
 
-// DefaultSiteListURL WhatsMyName'in resmî site listesidir. Lisansı (CC BY-SA 4.0) nedeniyle depoya
-// gömülmez; kullanıcı isteğiyle indirilir.
-const DefaultSiteListURL = "https://raw.githubusercontent.com/WebBreacher/WhatsMyName/main/wmn-data.json"
+// DefaultSiteListURL WhatsMyName listesinin sabitlenmiş sürümünün adresidir. Lisansı (CC BY-SA 4.0) nedeniyle
+// depoya gömülmez; kullanıcı isteğiyle indirilir.
+var DefaultSiteListURL = siteLists[0].URL()
 
 type osintJobs struct {
 	mu     sync.Mutex
@@ -57,14 +75,44 @@ func (s *Server) siteListPath(id string) string {
 	return filepath.Join(s.DataDir, "osint", id+"-data.json")
 }
 
-func (s *Server) siteFetcher() *safefetch.Client {
+// Kaynak sınırları. Site listesi indirmesi tek ve büyük bir dosyadır (Maigret ≈10 MB); profil taramasında ise
+// binlerce sayfa 10'ar 10'ar istenir. Tarama listedeki sınırla çalışsaydı aynı anda 10 × 20 MB bellek ve sayfa
+// başına bir dakika harcanabilirdi; profil sayfasının sınıflandırması için ilk birkaç yüz KB yeter.
+const (
+	listMaxBytes    = 20 << 20
+	listTimeout     = 60 * time.Second
+	profileMaxBytes = 1 << 20
+	profileTimeout  = 15 * time.Second
+	// scanConcurrency taramada aynı anda en çok kaç istek açık olduğudur; bellek üst sınırı ≈ profileMaxBytes × bu.
+	scanConcurrency = 10
+)
+
+// listFetcher site listesini indirmek içindir.
+func (s *Server) listFetcher() *safefetch.Client {
+	return s.fetcher(listMaxBytes, listTimeout)
+}
+
+// profileFetcher profil taraması ve dizin aramaları içindir: sayfa başına küçük bellek ve süre sınırı.
+func (s *Server) profileFetcher() *safefetch.Client {
+	return s.fetcher(profileMaxBytes, profileTimeout)
+}
+
+func (s *Server) fetcher(maxBytes int64, timeout time.Duration) *safefetch.Client {
 	c := safefetch.New()
-	c.MaxBytes = 20 << 20
-	c.Timeout = 60 * time.Second
+	c.MaxBytes, c.Timeout = maxBytes, timeout
 	if s.OSINTPolicy != nil {
 		c.Policy = s.OSINTPolicy
 	}
 	return c
+}
+
+// expectedSum indirilen listenin doğrulanacağı özettir. Testler adresi değiştirdiğinde OSINTListSums kullanılır
+// (boşsa doğrulama yapılmaz: yalnızca test sunucularına izin verilen bir kaçış).
+func (s *Server) expectedSum(sl siteList) string {
+	if s.listURL(sl) != sl.URL() {
+		return s.OSINTListSums[sl.ID]
+	}
+	return sl.SHA256
 }
 
 func (s *Server) loadSites(id string) (*scan.List, time.Time, error) {
@@ -92,14 +140,14 @@ func (s *Server) listURL(sl siteList) string {
 	case s.OSINTListURLs[sl.ID] != "":
 		return s.OSINTListURLs[sl.ID]
 	}
-	return sl.URL
+	return sl.URL()
 }
 
 func (s *Server) osintSites(w http.ResponseWriter, r *http.Request) {
 	lists := make([]map[string]any, 0, len(siteLists))
 	for _, sl := range siteLists {
 		l, mod, err := s.loadSites(sl.ID)
-		m := map[string]any{"id": sl.ID, "name": sl.Name, "available": err == nil, "source": s.listURL(sl), "license": sl.Name + ", " + sl.License, "default_limit": sl.DefaultLimit}
+		m := map[string]any{"id": sl.ID, "name": sl.Name, "available": err == nil, "source": s.listURL(sl), "version": sl.Commit[:12], "license": sl.Name + ", " + sl.License, "default_limit": sl.DefaultLimit}
 		if err != nil {
 			m["reason"] = err.Error()
 		} else {
@@ -140,7 +188,7 @@ func (s *Server) osintUpdateSites(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
-	pr, err := s.siteFetcher().Probe(ctx, s.listURL(sl))
+	pr, err := s.listFetcher().Probe(ctx, s.listURL(sl))
 	if err != nil {
 		fail(w, 502, "Liste indirilemedi: "+err.Error())
 		return
@@ -152,6 +200,12 @@ func (s *Server) osintUpdateSites(w http.ResponseWriter, r *http.Request) {
 	if pr.Truncated {
 		fail(w, 502, "Liste beklenenden büyük; indirme reddedildi.")
 		return
+	}
+	if want := s.expectedSum(sl); want != "" {
+		if got := sha256Hex(pr.Body); got != want {
+			fail(w, 502, fmt.Sprintf("%s listesi sabitlenen sürümle eşleşmiyor (beklenen özet %s…, gelen %s…); indirme reddedildi, yerel liste değişmedi.", sl.Name, want[:12], got[:12]))
+			return
+		}
 	}
 	l, err := scan.Parse(sl.Format, []byte(pr.Body))
 	if err != nil {
@@ -172,7 +226,7 @@ func (s *Server) osintUpdateSites(w http.ResponseWriter, r *http.Request) {
 		serverErr(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"id": sl.ID, "count": len(l.Sites), "skipped": l.Skipped})
+	writeJSON(w, 200, map[string]any{"id": sl.ID, "count": len(l.Sites), "skipped": l.Skipped, "version": sl.Commit[:12]})
 }
 
 func (s *Server) osintStart(w http.ResponseWriter, r *http.Request) {
@@ -223,7 +277,7 @@ func (s *Server) osintStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.runOSINT(id, func(ctx context.Context, progress func(scan.Progress), emit func(scan.Result)) error {
-		_, err := scan.RunStream(ctx, s.siteFetcher(), sites, body.Username, 10, progress, emit)
+		_, err := scan.RunStream(ctx, s.profileFetcher(), sites, body.Username, scanConcurrency, progress, emit)
 		return err
 	})
 	writeJSON(w, 202, map[string]any{"id": id})
@@ -294,7 +348,7 @@ func (s *Server) osintDirectories(w http.ResponseWriter, r *http.Request) {
 		e = *s.OSINTDirectories
 	}
 	s.runOSINT(id, func(ctx context.Context, progress func(scan.Progress), emit func(scan.Result)) error {
-		res, err := directory.Search(ctx, s.siteFetcher(), e, body.Query, k, progress)
+		res, err := directory.Search(ctx, s.profileFetcher(), e, body.Query, k, progress)
 		for _, r := range res {
 			emit(r)
 		}
@@ -434,4 +488,9 @@ func (s *Server) personOSINT(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, fs)
+}
+
+func sha256Hex(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:])
 }

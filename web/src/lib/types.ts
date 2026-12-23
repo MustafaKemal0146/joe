@@ -206,7 +206,7 @@ export interface CouncilPlan {
   skipped: string[]
   model: string
   strong_model?: string
-  depth?: string
+  depth?: 'normal' | 'derin'
   coverage?: { items: number; messages: number; total_messages: number; kinds: Record<string, number>; months_covered: number; months_total: number }
   provider: string
   ready: boolean

@@ -1,9 +1,9 @@
 import { useConfirm } from '@/components/Confirm'
-import { ArrowUp, Check, Loader2, MessageSquarePlus, Trash2, Wand2, X } from 'lucide-react'
+import { ArrowUp, Check, Loader2, MessageSquarePlus, Square, Trash2, Wand2, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Onboarding from '@/components/Onboarding'
 import { Badge, Button, Card, Spinner } from '@/components/ui'
-import { api } from '@/lib/api'
+import { ABORTED, ApiError, api } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { useAsync, useData } from '@/lib/data'
 import { dateShort, usd } from '@/lib/fmt'
@@ -79,6 +79,9 @@ export function Conversation({ id }: { id: string; onTitle: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const end = useRef<HTMLDivElement>(null)
+  // Yanıtın süresine sınır yok (uzun düşünen modeller dakikalarca sürebilir); kullanıcı Durdur ile isteği keser.
+  const inflight = useRef<AbortController | null>(null)
+  useEffect(() => () => inflight.current?.abort(), [id])
 
   const load = useCallback(async () => {
     try { setDetail(await api.chat(id)); setError(null) } catch (e) { setError(e instanceof Error ? e.message : 'Sohbet okunamadı') }
@@ -99,7 +102,15 @@ export function Conversation({ id }: { id: string; onTitle: () => void }) {
     setText('')
     // iyimser: kullanıcı mesajı hemen görünsün
     setDetail((d) => d && { ...d, messages: [...d.messages, { id: -1, session_id: id, role: 'user', content: v, cost_usd: 0, created_at: new Date().toISOString() }] })
-    try { await api.sendChat(id, v) } catch (e) { toast(e instanceof Error ? e.message : 'Gönderilemedi', 'bad') } finally { await load(); setBusy(false) }
+    const ctrl = new AbortController()
+    inflight.current = ctrl
+    try { await api.sendChat(id, v, ctrl.signal) } catch (e) {
+      if (e instanceof ApiError && e.status === ABORTED) toast('Durduruldu.')
+      else toast(e instanceof Error ? e.message : 'Gönderilemedi', 'bad')
+    } finally {
+      if (inflight.current === ctrl) inflight.current = null
+      await load(); setBusy(false)
+    }
   }
 
   async function act(a: ChatAction, ok: boolean) {
@@ -135,7 +146,9 @@ export function Conversation({ id }: { id: string; onTitle: () => void }) {
         <textarea value={text} onChange={(e) => setText(e.target.value)} rows={1} maxLength={4000} placeholder="Joe'ya yaz…" aria-label="Mesaj"
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(text) } }}
           className="max-h-40 min-h-11 flex-1 resize-none rounded-2xl border border-line bg-raised px-4 py-3 text-[14px] outline-none focus:border-accent focus:bg-surface" />
-        <Button type="submit" variant="primary" disabled={!text.trim() || busy} aria-label="Gönder" className="size-11 !px-0"><ArrowUp className="size-5" /></Button>
+        {busy
+          ? <Button type="button" onClick={() => inflight.current?.abort()} aria-label="Durdur" title="Yanıtı durdur" className="size-11 !px-0"><Square className="size-4" /></Button>
+          : <Button type="submit" variant="primary" disabled={!text.trim()} aria-label="Gönder" className="size-11 !px-0"><ArrowUp className="size-5" /></Button>}
       </form>
     </div>
   )

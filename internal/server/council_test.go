@@ -645,3 +645,31 @@ func TestGoalDepthAndStrongModelFlowIntoPlanSessionAndLedger(t *testing.T) {
 		}
 	}
 }
+
+// Arayüzün gönderdiği derinlik değerleri sunucunun kabul ettikleriyle aynı olmalı. Önceki sürümde arayüz "deep"
+// gönderiyor, sunucu yalnızca "derin" kabul ediyordu: "Derin analiz" kutusu her seferinde 400 veriyordu.
+func TestWebDepthValuesAreAcceptedByServer(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "..", "web", "src", "lib", "depth.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`DEPTHS = \[([^\]]*)\]`).FindSubmatch(src)
+	if m == nil {
+		t.Fatal("depth.ts içinde DEPTHS bulunamadı")
+	}
+	vals := regexp.MustCompile(`'([^']+)'`).FindAllSubmatch(m[1], -1)
+	if len(vals) < 2 {
+		t.Fatalf("derinlik değerleri: %s", m[1])
+	}
+	_, h, _, me, _ := councilFixture(t)
+	for _, v := range vals {
+		d := string(v[1])
+		pl := plan(t, h, map[string]any{"subject_id": me.ID, "persona_ids": []string{"freud"}, "depth": d})
+		if pl["depth"] != d {
+			t.Errorf("%q gönderildi, plan %v döndü", d, pl["depth"])
+		}
+	}
+	if rec := do(h, "POST", "/api/council/plan", map[string]any{"subject_id": me.ID, "persona_ids": []string{"freud"}, "depth": "deep"}, nil); rec.Code != 400 {
+		t.Fatalf("eski \"deep\" değeri açıkça reddedilmeli: %d", rec.Code)
+	}
+}

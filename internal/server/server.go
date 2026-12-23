@@ -52,6 +52,8 @@ type Server struct {
 	OSINTListURL string
 	// OSINTListURLs sherlock/maigret listelerinin adreslerini testlerde değiştirir.
 	OSINTListURLs map[string]string
+	// OSINTListSums, adresi değiştirilen listeler için beklenen SHA-256 özetleridir (yalnızca testler).
+	OSINTListSums map[string]string
 	// OSINTDirectories testlerde dizin API adreslerini değiştirir; nil ise gerçek adresler kullanılır.
 	OSINTDirectories *directory.Endpoints
 	OSINTPolicy      safefetch.Policy

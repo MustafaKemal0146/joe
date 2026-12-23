@@ -11,8 +11,11 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const init: RequestInit = { method }
+/** Kullanıcı isteği kendisi durdurduğunda ApiError'un durum kodu. */
+export const ABORTED = 499
+
+async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const init: RequestInit = { method, signal }
   if (body instanceof FormData) {
     init.body = body
   } else if (body !== undefined) {
@@ -23,6 +26,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   try {
     res = await fetch('/api' + path, init)
   } catch {
+    if (signal?.aborted) throw new ApiError('İstek durduruldu.', ABORTED)
     throw new ApiError('Joe sunucusuna ulaşılamadı. Uygulama çalışıyor mu?', 0)
   }
   if (res.status === 204) return undefined as T
@@ -85,8 +89,8 @@ export const api = {
   chat: (id: string) => call<ChatDetail>('GET', `/chats/${id}`),
   renameChat: (id: string, title: string) => call<ChatSession>('PATCH', `/chats/${id}`, { title }),
   deleteChat: (id: string) => call<void>('DELETE', `/chats/${id}`),
-  sendChat: (id: string, text: string) =>
-    call<{ messages: ChatMessage[]; actions: ChatDetail['actions']; session: ChatSession; error?: string }>('POST', `/chats/${id}/messages`, { text }),
+  sendChat: (id: string, text: string, signal?: AbortSignal) =>
+    call<{ messages: ChatMessage[]; actions: ChatDetail['actions']; session: ChatSession; error?: string }>('POST', `/chats/${id}/messages`, { text }, signal),
   confirmAction: (id: string, aid: string) => call<ChatDetail>('POST', `/chats/${id}/actions/${aid}/confirm`),
   rejectAction: (id: string, aid: string) => call<ChatDetail>('POST', `/chats/${id}/actions/${aid}/reject`),
   notes: (personId: number) => call<PersonNote[]>('GET', `/people/${personId}/notes`),

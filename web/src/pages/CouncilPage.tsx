@@ -1,4 +1,5 @@
 import { useConfirm } from '@/components/Confirm'
+import { depthField } from '@/lib/depth'
 import { MaskToggle } from '@/components/MaskToggle'
 import { ChevronDown, Sparkles, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
@@ -67,7 +68,7 @@ export default function CouncilPage({ query }: { query: URLSearchParams }) {
       toast(made ? `${made} kişi dosyası açıldı.` : 'Açılacak yeni kişi bulunamadı; Kaynaklar sayfasından sohbet karşısı için "Dosya aç" de.', made ? 'ok' : 'bad')
     } catch (e) { toast(e instanceof Error ? e.message : 'Tamamlanamadı', 'bad') } finally { setFixing(false) }
   }
-  const body = useMemo(() => ({ kind, subject_id: subject, partner_id: kind === 'pair' ? partner : 0, ...(kind === 'pair' && convScope ? { partner_conv_id: convScope } : {}), persona_ids: chosen, question, consent, include_osint: osint && hasOsint, ...(kind !== 'ask' && goal.trim() ? { goal: goal.trim() } : {}), ...(kind !== 'ask' && deep ? { depth: 'deep' } : {}), mask: masked }), [kind, subject, partner, convScope, chosen, question, consent, osint, hasOsint, goal, deep, masked])
+  const body = useMemo(() => ({ kind, subject_id: subject, partner_id: kind === 'pair' ? partner : 0, ...(kind === 'pair' && convScope ? { partner_conv_id: convScope } : {}), persona_ids: chosen, question, consent, include_osint: osint && hasOsint, ...(kind !== 'ask' && goal.trim() ? { goal: goal.trim() } : {}), ...depthField(kind, deep), mask: masked }), [kind, subject, partner, convScope, chosen, question, consent, osint, hasOsint, goal, deep, masked])
   const ready = subject > 0 && (kind !== 'pair' || (partner > 0 && partner !== subject)) && (kind === 'ask' ? question.trim().length >= 3 && chosen.length <= 1 : chosen.length > 0) && (!needsConsent || consent)
 
   async function calc() {
@@ -216,7 +217,7 @@ function PlanCard({ plan, busy, onStart }: { plan: CouncilPlan; busy: boolean; o
         <Mini label="Bütçe tavanı" value={usd(plan.cap_usd)} />
         <Mini label="Model" value={plan.model} />
         {plan.strong_model && plan.strong_model !== plan.model && <Mini label="Güçlü model (sentez/doğrulama)" value={plan.strong_model} />}
-        {plan.depth === 'deep' && <Mini label="Mod" value="Derin" />}
+        {plan.depth === 'derin' && <Mini label="Mod" value="Derin" />}
         <Mini label="Maskeleme" value={plan.masked ? 'Açık' : 'Kapalı'} />
       </div>
       {plan.coverage && plan.coverage.items > 0 && <p className="mt-2 text-[12.5px] text-muted">Kapsam: {num(plan.coverage.messages)} / {num(plan.coverage.total_messages)} mesaj, {plan.coverage.months_covered}/{plan.coverage.months_total} ay, {plan.coverage.items} kesit.</p>}

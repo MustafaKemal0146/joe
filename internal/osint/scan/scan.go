@@ -46,7 +46,10 @@ type List struct {
 	Skipped int
 }
 
-const maxListSites = 12000
+// maxListSites bir listede kabul edilen en çok site sayısıdır. Maigret listesi 2026 sonunda 29 binin üstüne çıktı
+// (eski 12 binlik sınır listeyi tümden reddediyordu); tarama yine de varsayılan olarak popülerliğe göre ilk
+// 1500 siteyle sınırlıdır. Sınır, bozuk ya da şişirilmiş bir dosyanın belleği doldurmasını önlemek içindir.
+const maxListSites = 40000
 
 // ParseList bir wmn-data.json içeriğini doğrular ve geçerli siteleri döndürür. Geçersiz kayıtlar
 // (adres kalıbı eksik, http dışı, ayırt edici kural yok) sessizce yutulmaz; Skipped'a sayılır.

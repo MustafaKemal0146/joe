@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/MustafaKemal0146/joe/internal/analytics"
 	"github.com/MustafaKemal0146/joe/internal/chat"
@@ -289,8 +288,9 @@ func (s *Server) chatSend(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "sohbet bulunamadı")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
-	defer cancel()
+	// Turun toplam süresine sınır yok: uzun düşünen modeller dakikalarca sürebilir. "Hiç veri gelmiyor" durumu akış
+	// katmanında yakalanır (llm.DefaultIdleTimeout); kullanıcı Durdur'a basınca istek bağlamı iptal olur.
+	ctx := r.Context()
 	added, err := s.chatEngine().Turn(ctx, id, body.Text)
 	out := map[string]any{"messages": added}
 	if err != nil {
@@ -298,7 +298,11 @@ func (s *Server) chatSend(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, err.Error())
 			return
 		}
-		n, _ := s.Store.AppendChat(store.ChatMessage{SessionID: id, Role: "notice", Content: "Hata: " + err.Error()})
+		note := "Hata: " + err.Error()
+		if ctx.Err() != nil {
+			note = "Durduruldu: yanıt beklenirken isteği iptal ettin."
+		}
+		n, _ := s.Store.AppendChat(store.ChatMessage{SessionID: id, Role: "notice", Content: note})
 		out["messages"] = append(added, n)
 		out["error"] = err.Error()
 	}

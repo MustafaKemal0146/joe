@@ -1,13 +1,16 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/MustafaKemal0146/joe/internal/chat"
 	"github.com/MustafaKemal0146/joe/internal/llm"
@@ -241,5 +244,69 @@ func TestPersonNotesEndpointsRequireSourceAndValidate(t *testing.T) {
 	}
 	if rec := do(h, "POST", "/api/people/9999/notes", map[string]any{"text": "x"}, nil); rec.Code != 404 {
 		t.Fatalf("olmayan kişi: %d", rec.Code)
+	}
+}
+
+// waitingChat, bağlam iptal edilene kadar "düşünür"; çağrının bağlamında süre sınırı olup olmadığını kaydeder.
+type waitingChat struct {
+	started     chan struct{}
+	hadDeadline atomic.Bool
+}
+
+func (m *waitingChat) Chat(ctx context.Context, req llm.Request) (llm.Message, llm.Usage, error) {
+	_, ok := ctx.Deadline()
+	m.hadDeadline.Store(ok)
+	close(m.started)
+	<-ctx.Done()
+	return llm.Message{}, llm.Usage{}, ctx.Err()
+}
+
+func TestChatTurnHasNoTotalTimeLimitAndCancelIsRecorded(t *testing.T) {
+	srv, h, _, _, _ := councilFixture(t)
+	model := &waitingChat{started: make(chan struct{})}
+	srv.ChatModelFactory = func(string, string) (chat.Model, error) { return model, nil }
+	id := newChat(t, h)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	b, _ := json.Marshal(map[string]any{"text": "Ayşe ile ilişkisini ayrıntılı biçimde yorumlayıp anlatır mısın lütfen"})
+	req := httptest.NewRequest("POST", "/api/chats/"+id+"/messages", bytes.NewReader(b)).WithContext(ctx)
+	req.Host = "127.0.0.1:8777"
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() { h.ServeHTTP(rec, req); close(done) }()
+
+	select {
+	case <-model.started:
+	case <-done:
+		t.Fatalf("model çağrılmadan bitti: %d %s", rec.Code, rec.Body)
+	}
+	if model.hadDeadline.Load() {
+		t.Fatal("sohbet turunun bağlamında toplam süre sınırı olmamalı")
+	}
+	select {
+	case <-done:
+		t.Fatal("model düşünürken tur kendiliğinden bitmemeli")
+	case <-time.After(200 * time.Millisecond):
+	}
+	cancel() // kullanıcı Durdur'a bastı (tarayıcı isteği kesti)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("iptal turu bitirmeli")
+	}
+	var d struct {
+		Messages []store.ChatMessage `json:"messages"`
+	}
+	json.Unmarshal(do(h, "GET", "/api/chats/"+id, nil, nil).Body.Bytes(), &d)
+	last := d.Messages[len(d.Messages)-1]
+	if last.Role != "notice" || !strings.Contains(last.Content, "Durduruldu") {
+		t.Fatalf("iptal geçmişe 'Durduruldu' olarak yazılmalı: %+v", last)
+	}
+	// sonraki tur kilitte takılı kalmamalı
+	srv.ChatModelFactory = func(string, string) (chat.Model, error) { return &scriptChat{steps: []llm.Message{say("tamam")}}, nil }
+	out := send(t, h, id, "şimdi kısaca özetler misin lütfen bu ilişkiyi")
+	if !strings.Contains(fmt.Sprint(out["messages"]), "tamam") {
+		t.Fatalf("iptalden sonra sohbet sürmeli: %v", out)
 	}
 }

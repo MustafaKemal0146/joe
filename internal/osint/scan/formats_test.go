@@ -175,3 +175,27 @@ func TestRunWithSherlockAndMaigretRulesEndToEnd(t *testing.T) {
 		t.Errorf("ignore403 sitesi 'hata' olmamalı: %v", got)
 	}
 }
+
+// Maigret listesi 29 bini geçti; eski 12 binlik sınır listeyi tümden reddediyordu. Yeni sınırın altı kabul,
+// üstü reddedilir.
+func TestMaigretSizeLimit(t *testing.T) {
+	gen := func(n int) []byte {
+		var b strings.Builder
+		b.WriteString(`{"sites":{`)
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			fmt.Fprintf(&b, `"s%d":{"url":"https://s%d.test/{username}","checkType":"status_code","alexaRank":%d}`, i, i, i+1)
+		}
+		b.WriteString(`}}`)
+		return []byte(b.String())
+	}
+	l, err := ParseMaigret(gen(30000))
+	if err != nil || len(l.Sites) != 30000 {
+		t.Fatalf("30 bin site kabul edilmeli: %v", err)
+	}
+	if _, err := ParseMaigret(gen(maxListSites + 1)); err == nil || !strings.Contains(err.Error(), "çok büyük") {
+		t.Fatalf("sınırın üstü reddedilmeli: %v", err)
+	}
+}
