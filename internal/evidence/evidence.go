@@ -661,8 +661,19 @@ func (p Pack) IDs() map[string]bool {
 	return m
 }
 
-// Render paketi LLM'e gidecek metne çevirir. masker nil değilse tanımlayıcılar maskelenir.
+// Render paketi LLM'e gidecek metne çevirir. masker nil değilse tanımlayıcılar maskelenir: pakette
+// geçen gönderen ve sohbet karşısı adları da maskeye ad olarak bildirilir, böylece metin içinde
+// geçtikleri yerler de aynı yer tutucuyu alır.
 func (p Pack) Render(m *mask.Masker) string {
+	if m != nil {
+		m.AddNames(p.Subject)
+		for _, it := range p.Items {
+			m.AddNames(it.Partner)
+			for _, msg := range it.Messages {
+				m.AddNames(msg.Sender)
+			}
+		}
+	}
 	apply := func(s string) string {
 		if m == nil {
 			return s

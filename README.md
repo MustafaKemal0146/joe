@@ -134,8 +134,11 @@ paylaşmak istersen "konseysiz" seçeneği vardır.
 
 - Verilerin **senin bilgisayarında** kalır. Uygulama yalnızca kendi bilgisayarından erişilebilir (`127.0.0.1`),
   internetten ulaşılamaz.
-- Yapay zekâya giderken telefon numarası, e-posta, IP adresi, konum, IBAN, TC kimlik numarası gibi bilgiler
-  **maskelenir**. Ham mesaj yığını asla olduğu gibi gönderilmez: önce ölçümler, sonra seçilmiş ve önizlediğin kanıtlar.
+- Konsey ve soru ekranlarındaki **Maskeleme** düğmesine basarsan adlar, @kullanıcı adları, telefon, e-posta, kart
+  numarası, IBAN, TC kimlik numarası, IP ve konum yapay zekâya giderken etiketli yer tutuculara (`[AD-1]`, `[TEL-1]`…)
+  çevrilir; sonuçlar sende yine gerçek adlarla görünür. **Varsayılan kapalıdır**: düğmeye basmazsan metin olduğu gibi
+  gider. Seçimin, onaydan önce gösterilen önizlemede ve maliyet kartında yazar. Ham mesaj yığını asla olduğu gibi
+  gönderilmez: önce ölçümler, sonra seçilmiş ve önizlediğin kanıtlar.
 - API anahtarın şifreli saklanır, ekranda ve kayıtlarda görünmez.
 - Joe'nun yazan işlemlerini (kişi aç, kimlik ekle, kaynak sil…) yapay zekâ kendi başına yapamaz; hep **senin
   onayını** bekler.
@@ -231,8 +234,8 @@ Veri klasörü: `$JOE_HOME` ya da kullanıcı ayar klasörü/`joe`. Saat dilimi:
 <details>
 <summary><b>Konsey nasıl çalışır?</b></summary>
 
-`Konsey` sayfasından kişi (ya da iki kişi) seçilir, merceğler işaretlenir ve **önce maliyet aralığı, maskelenmiş
-tam metin önizlemesi ve kanıt kesitleri gösterilir**. Onay verilmeden hiçbir şey sağlayıcıya gitmez; onay tek
+`Konsey` sayfasından kişi (ya da iki kişi) seçilir, merceğler işaretlenir ve **önce maliyet aralığı, sağlayıcıya
+gidecek tam metnin önizlemesi (maskeleme açıksa maskeli hâli) ve kanıt kesitleri gösterilir**. Onay verilmeden hiçbir şey sağlayıcıya gitmez; onay tek
 kullanımlık, 15 dakika geçerli ve gösterilen içeriğe bağlıdır (içerik değişirse reddedilir).
 
 - ≈ N+3 çağrı: N persona + 1 moderatör + 1 sentez + 1 kanıt doğrulaması (derin modda ek dönem özetleri). Ortak ön ek (sistem istemi + kanıt paketi) her çağrıda birebir aynıdır, bu yüzden sağlayıcının ön bellek indirimi işler.
@@ -279,7 +282,7 @@ kullanımlık, 15 dakika geçerli ve gösterilen içeriğe bağlıdır (içerik 
 <summary><b>Yapı taşları</b></summary>
 
 - `internal/evidence`: metriklerin tetiklediği, `K1…` kimlikli, token bütçesine sığan, deterministik kanıt paketi (`GET /api/people/{id}/evidence`)
-- `internal/mask`: telefon, e-posta, IP, konum, IBAN, TCKN, profil bağlantısı maskeleme
+- `internal/mask`: ad, @kullanıcı adı, telefon, e-posta, kart (Luhn), IP, konum, IBAN, TCKN, profil bağlantısı maskeleme (isteğe bağlı, varsayılan kapalı)
 - `internal/budget` + defter: maliyet tahmini (aralık), bütçe tavanı, tek kullanımlık onay, yanıt önbelleği
 - `internal/personas`: 13 mercek, ortak sözleşme, çıktı şeması doğrulaması; `$JOE_HOME/personas` ile özelleştirilebilir
 - `internal/audit` ve `internal/safety`: kanıtsız iddia / teşhis dili denetimi ve risk ifadesi tespiti

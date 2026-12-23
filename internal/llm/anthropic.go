@@ -23,6 +23,8 @@ type Anthropic struct {
 	HTTP    *http.Client
 	BaseURL string
 	APIKey  string
+	// IdleTimeout sağlayıcıdan veri gelmeden beklenecek en uzun süredir (0: DefaultIdleTimeout).
+	IdleTimeout time.Duration
 }
 
 // NewAnthropic makul varsayılanlarla bir aktarım üretir.
@@ -271,7 +273,9 @@ func (a *Anthropic) Stream(ctx context.Context, req Request) <-chan Chunk {
 			fail(err)
 			return
 		}
-		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, a.BaseURL+"/messages", bytes.NewReader(payload))
+		reqCtx, idle := watchIdle(ctx, a.IdleTimeout)
+		defer idle.stop()
+		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, a.BaseURL+"/messages", bytes.NewReader(payload))
 		if err != nil {
 			fail(err)
 			return
@@ -288,6 +292,9 @@ func (a *Anthropic) Stream(ctx context.Context, req Request) <-chan Chunk {
 		}
 		resp, err := client.Do(httpReq)
 		if err != nil {
+			if ierr := idle.err(); ierr != nil {
+				err = ierr
+			}
 			fail(err)
 			return
 		}
@@ -302,10 +309,12 @@ func (a *Anthropic) Stream(ctx context.Context, req Request) <-chan Chunk {
 		blocks := map[int]*anthropicBlock{}
 		var usage Usage
 		finish := ""
+		sawStop := false
 
 		sc := bufio.NewScanner(resp.Body)
 		sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
 		for sc.Scan() {
+			idle.touch()
 			line := sc.Text()
 			if !strings.HasPrefix(line, "data:") {
 				continue
@@ -378,14 +387,29 @@ func (a *Anthropic) Stream(ctx context.Context, req Request) <-chan Chunk {
 					usage.CompletionTokens = ev.Usage.OutputTokens
 				}
 			case "message_stop":
-				// turun sonu; döngü sc.Scan() ile zaten bitecek
+				sawStop = true // turun sonu; döngü sc.Scan() ile zaten bitecek
 			}
 		}
 		if err := sc.Err(); err != nil {
 			if ctx.Err() != nil {
 				return
 			}
+			if ierr := idle.err(); ierr != nil {
+				err = ierr
+			}
 			fail(err)
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if ierr := idle.err(); ierr != nil {
+			fail(ierr)
+			return
+		}
+		// message_stop ve stop_reason gelmeden kapanan akış yarımdır: başarı sayılmaz.
+		if !sawStop && finish == "" {
+			fail(ErrIncompleteStream)
 			return
 		}
 

@@ -59,6 +59,9 @@ type councilRequest struct {
 	Goal string `json:"goal"`
 	// Depth "derin" ise persona aşamasından önce dönem özetleri üretilir (daha pahalı, daha derin).
 	Depth string `json:"depth"`
+	// Mask true ise sağlayıcıya giden metindeki adlar, hesaplar, telefon, e-posta, kart, IBAN, TCKN,
+	// IP ve konumlar etiketli yer tutuculara ([AD-1], [TEL-1]…) çevrilir. Varsayılan: kapalı (maskesiz).
+	Mask bool `json:"mask"`
 }
 
 type prepared struct {
@@ -66,8 +69,10 @@ type prepared struct {
 	subjectIDs  []int64
 	personaIDs  []string
 	pack        evidence.Pack
-	text        string // sağlayıcıya gidecek maskeli metin
-	question    string // maskelenmiş soru
+	text        string // sağlayıcıya gidecek metin (masked ise maskeli)
+	question    string // sağlayıcıya gidecek soru (masked ise maskeli)
+	masked      bool
+	maskTable   map[string]string // yer tutucu → özgün değer (yalnız yerelde, geri çözmek için)
 	hash        string
 	binding     string
 	estimate    budget.Estimate
@@ -271,27 +276,53 @@ func (s *Server) prepare(w http.ResponseWriter, req councilRequest) (*prepared, 
 	} else {
 		pack = evidence.Build(c, subj, pr, opt)
 	}
-	m := mask.New()
+	// Maskeleme kullanıcının seçimidir (varsayılan kapalı). Açıksa mercek etiketleri (@jung) kişi
+	// hesabı sanılıp maskelenmesin diye korunur.
+	var m *mask.Masker
+	newMasker := func() *mask.Masker {
+		mk := mask.New()
+		if all, err := personas.Load(s.PersonaDir); err == nil {
+			for _, ps := range all {
+				mk.KeepMentions(ps.ID)
+			}
+		}
+		return mk
+	}
+	if req.Mask {
+		m = newMasker()
+	}
 	text := pack.Render(m)
 	strongModel := cfg.EffectiveStrongModel()
 	depth := "normal"
 	if req.Depth == "derin" && kind != "ask" {
 		depth = "derin"
 	}
-	p := &prepared{kind: kind, subjectIDs: subjectIDs, personaIDs: ids, pack: pack, text: text, model: cfg.ActiveModel, strongModel: strongModel, depth: depth, provider: cfg.ActiveProvider, totalMsgs: pr.Messages, monthsTotal: len(pr.Monthly)}
+	p := &prepared{kind: kind, subjectIDs: subjectIDs, personaIDs: ids, pack: pack, text: text, model: cfg.ActiveModel, strongModel: strongModel, depth: depth, provider: cfg.ActiveProvider, totalMsgs: pr.Messages, monthsTotal: len(pr.Monthly), masked: req.Mask}
 	if kind == "ask" {
-		p.question = m.Apply(question)
-	}
-	for k, v := range m.Report() {
-		if p.maskReport == nil {
-			p.maskReport = map[string]int{}
+		p.question = question
+		if m != nil {
+			p.question = m.Apply(question)
 		}
-		p.maskReport[string(k)] = v
 	}
-	p.hash = pack.Hash(mask.New())
+	if m != nil {
+		for k, v := range m.Report() {
+			if p.maskReport == nil {
+				p.maskReport = map[string]int{}
+			}
+			p.maskReport[string(k)] = v
+		}
+		p.maskTable = m.Table()
+		p.hash = pack.Hash(newMasker())
+	} else {
+		p.hash = pack.Hash(nil)
+	}
 	sorted := append([]string(nil), ids...)
 	sort.Strings(sorted)
-	p.binding = store.CacheKey(p.hash, kind, strings.Join(sorted, ","), cfg.ActiveModel, strongModel, depth, p.question)
+	maskFlag := "maske=0"
+	if p.masked {
+		maskFlag = "maske=1"
+	}
+	p.binding = store.CacheKey(p.hash, kind, strings.Join(sorted, ","), cfg.ActiveModel, strongModel, depth, p.question, maskFlag)
 	packTokens := budget.EstimateTokens(text)
 	switch kind {
 	case "ask":
@@ -332,7 +363,7 @@ func (s *Server) councilPlan(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{
 		"kind": p.kind, "persona_ids": p.personaIDs, "estimate": p.estimate, "cap_usd": cfg.BudgetUSD,
 		"preview": p.text, "mask_report": p.maskReport, "pack_tokens": budget.EstimateTokens(p.text),
-		"items": items, "skipped": p.pack.Skipped, "model": p.model, "strong_model": p.strongModel, "depth": p.depth, "coverage": coverage(p.pack, p.totalMsgs, p.monthsTotal), "provider": p.provider, "ready": s.Cfg.Ready() || s.CallerFactory != nil,
+		"items": items, "skipped": p.pack.Skipped, "masked": p.masked, "model": p.model, "strong_model": p.strongModel, "depth": p.depth, "coverage": coverage(p.pack, p.totalMsgs, p.monthsTotal), "provider": p.provider, "ready": s.Cfg.Ready() || s.CallerFactory != nil,
 	}
 	switch {
 	case !p.estimate.Known:
@@ -390,7 +421,8 @@ func (s *Server) councilStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	packJSON, _ := json.Marshal(map[string]any{"subject": p.pack.Subject, "items": p.pack.Items, "skipped": p.pack.Skipped, "metrics": p.pack.Metrics})
-	estJSON, _ := json.Marshal(map[string]any{"estimate": p.estimate, "cap_usd": ap.CapUSD, "consent": req.Consent, "mask_report": p.maskReport, "strong_model": p.strongModel, "depth": p.depth})
+	estJSON, _ := json.Marshal(map[string]any{"estimate": p.estimate, "cap_usd": ap.CapUSD, "consent": req.Consent, "mask_report": p.maskReport, "strong_model": p.strongModel, "depth": p.depth,
+		"masked": p.masked, "mask_table": p.maskTable})
 	id := newID()
 	err = s.Store.CreateCouncil(store.CouncilSession{
 		ID: id, Kind: p.kind, SubjectIDs: p.subjectIDs, PersonaIDs: p.personaIDs, Provider: p.provider, Model: p.model,
@@ -516,7 +548,8 @@ func (s *Server) councilList(w http.ResponseWriter, r *http.Request) {
 	s.runs.mu.Lock()
 	for i, c := range list {
 		_, running := s.runs.cancel[c.ID]
-		out[i] = row{CouncilSession: c, Running: running}
+		c.Question = mask.UnmaskWith(displayTable(c), c.Question)
+		out[i] = row{CouncilSession: withoutTable(c), Running: running}
 	}
 	s.runs.mu.Unlock()
 	for i := range out {
@@ -542,6 +575,7 @@ func (s *Server) councilGet(w http.ResponseWriter, r *http.Request) {
 	s.runs.mu.Lock()
 	_, running := s.runs.cancel[id]
 	s.runs.mu.Unlock()
+	sess, outs = forDisplay(sess, outs)
 	writeJSON(w, 200, map[string]any{"session": sess, "outputs": outs, "spent_usd": spent, "running": running})
 }
 
@@ -622,6 +656,7 @@ func (s *Server) councilReport(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ps, _ := personas.Load(s.PersonaDir)
+	sess, outs = forDisplay(sess, outs)
 	md := report.CouncilMarkdown(report.CouncilInput{Session: sess, Outputs: outs, Subjects: names, Personas: ps,
 		GeneratedAt: time.Now(), Version: version.Version, Loc: s.Loc})
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
@@ -747,4 +782,49 @@ func coverage(pk evidence.Pack, totalMsgs, monthsTotal int) map[string]any {
 		months[it.To.Format("2006-01")] = true
 	}
 	return map[string]any{"items": len(pk.Items), "messages": msgs, "total_messages": totalMsgs, "kinds": kinds, "months_covered": len(months), "months_total": monthsTotal}
+}
+
+// displayTable oturumun yerel geri çözme tablosunu döndürür (maskesiz oturumda nil).
+func displayTable(sess store.CouncilSession) map[string]string {
+	var est struct {
+		Table map[string]string `json:"mask_table"`
+	}
+	if json.Unmarshal(sess.EstimateRaw, &est) != nil {
+		return nil
+	}
+	return est.Table
+}
+
+// withoutTable geri çözme tablosunu oturumun tahmin kaydından çıkarır: arayüzün ona ihtiyacı yoktur ve
+// yanıtta gereksiz yere tekrar etmesin.
+func withoutTable(sess store.CouncilSession) store.CouncilSession {
+	var est map[string]json.RawMessage
+	if json.Unmarshal(sess.EstimateRaw, &est) != nil || est["mask_table"] == nil {
+		return sess
+	}
+	delete(est, "mask_table")
+	if b, err := json.Marshal(est); err == nil {
+		sess.EstimateRaw = b
+	}
+	return sess
+}
+
+// forDisplay maskeli bir oturumun soru ve çıktılarındaki yer tutucuları ([AD-1], [TEL-1]…) özgün
+// değerlere çevirir. Yalnızca yerel arayüz ve rapor içindir; sağlayıcıya giden metin değişmez ve
+// veritabanındaki kayıtlar maskeli kalır (devam etme ve önbellek aynı metinle çalışır).
+func forDisplay(sess store.CouncilSession, outs []store.CouncilOutput) (store.CouncilSession, []store.CouncilOutput) {
+	table := displayTable(sess)
+	if len(table) == 0 {
+		return sess, outs
+	}
+	sess = withoutTable(sess)
+	sess.Question = mask.UnmaskWith(table, sess.Question)
+	shown := make([]store.CouncilOutput, len(outs))
+	for i, o := range outs {
+		o.Output = mask.UnmaskJSON(table, o.Output)
+		o.Audit = mask.UnmaskJSON(table, o.Audit)
+		o.Error = mask.UnmaskWith(table, o.Error)
+		shown[i] = o
+	}
+	return sess, shown
 }

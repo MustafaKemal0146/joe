@@ -1,4 +1,5 @@
 import { useConfirm } from '@/components/Confirm'
+import { MaskToggle } from '@/components/MaskToggle'
 import { ChevronDown, Sparkles, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Avatar, Badge, Button, Card, ErrorNote, Field, inputCls, PageHeader, Panel, Spinner, Tabs } from '@/components/ui'
@@ -37,6 +38,7 @@ export default function CouncilPage({ query }: { query: URLSearchParams }) {
   const [osint, setOsint] = useState(false)
   const [goal, setGoal] = useState('')
   const [deep, setDeep] = useState(false)
+  const [masked, setMasked] = useState(false) // varsayılan: maskesiz
   const osintFindings = useAsync(() => (subject ? api.personOsint(subject) : Promise.resolve([])), [subject])
   const hasOsint = (osintFindings.data?.length ?? 0) > 0
   const [plan, setPlan] = useState<CouncilPlan | null>(null)
@@ -46,7 +48,7 @@ export default function CouncilPage({ query }: { query: URLSearchParams }) {
   useEffect(() => { if (!subject && people.length) setSubject((people.find((p) => p.is_self) ?? people[0]!).id) }, [people, subject])
   const all = personas.data?.personas ?? []
   const chosen = selected ?? (kind === 'ask' ? [] : all.map((p) => p.id))
-  useEffect(() => { setPlan(null); setError(null) }, [kind, subject, partner, question, consent, selected, osint, goal, deep])
+  useEffect(() => { setPlan(null); setError(null) }, [kind, subject, partner, question, consent, selected, osint, goal, deep, masked])
 
   const subjectPerson = people.find((p) => p.id === subject)
   const needsConsent = kind === 'pair' || (!!subjectPerson && !subjectPerson.is_self)
@@ -65,7 +67,7 @@ export default function CouncilPage({ query }: { query: URLSearchParams }) {
       toast(made ? `${made} kişi dosyası açıldı.` : 'Açılacak yeni kişi bulunamadı; Kaynaklar sayfasından sohbet karşısı için "Dosya aç" de.', made ? 'ok' : 'bad')
     } catch (e) { toast(e instanceof Error ? e.message : 'Tamamlanamadı', 'bad') } finally { setFixing(false) }
   }
-  const body = useMemo(() => ({ kind, subject_id: subject, partner_id: kind === 'pair' ? partner : 0, ...(kind === 'pair' && convScope ? { partner_conv_id: convScope } : {}), persona_ids: chosen, question, consent, include_osint: osint && hasOsint, ...(kind !== 'ask' && goal.trim() ? { goal: goal.trim() } : {}), ...(kind !== 'ask' && deep ? { depth: 'deep' } : {}) }), [kind, subject, partner, convScope, chosen, question, consent, osint, hasOsint, goal, deep])
+  const body = useMemo(() => ({ kind, subject_id: subject, partner_id: kind === 'pair' ? partner : 0, ...(kind === 'pair' && convScope ? { partner_conv_id: convScope } : {}), persona_ids: chosen, question, consent, include_osint: osint && hasOsint, ...(kind !== 'ask' && goal.trim() ? { goal: goal.trim() } : {}), ...(kind !== 'ask' && deep ? { depth: 'deep' } : {}), mask: masked }), [kind, subject, partner, convScope, chosen, question, consent, osint, hasOsint, goal, deep, masked])
   const ready = subject > 0 && (kind !== 'pair' || (partner > 0 && partner !== subject)) && (kind === 'ask' ? question.trim().length >= 3 && chosen.length <= 1 : chosen.length > 0) && (!needsConsent || consent)
 
   async function calc() {
@@ -161,6 +163,7 @@ export default function CouncilPage({ query }: { query: URLSearchParams }) {
             <span>Bu kişiye bağlı <b>{osintFindings.data!.length} doğrulanmış OSINT bulgusunu</b> pakete ekle (kimlik doğrulaması değildir; önizlemede görünür).</span>
           </label>
         )}
+        <div className="mt-5"><MaskToggle on={masked} onChange={setMasked} /></div>
         {needsConsent && (
           <label className="mt-5 flex cursor-pointer items-start gap-2.5 rounded-xl bg-raised p-3 text-[13px]">
             <input type="checkbox" className="mt-0.5 size-4 accent-[var(--accent)]" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
@@ -214,16 +217,19 @@ function PlanCard({ plan, busy, onStart }: { plan: CouncilPlan; busy: boolean; o
         <Mini label="Model" value={plan.model} />
         {plan.strong_model && plan.strong_model !== plan.model && <Mini label="Güçlü model (sentez/doğrulama)" value={plan.strong_model} />}
         {plan.depth === 'deep' && <Mini label="Mod" value="Derin" />}
+        <Mini label="Maskeleme" value={plan.masked ? 'Açık' : 'Kapalı'} />
       </div>
       {plan.coverage && plan.coverage.items > 0 && <p className="mt-2 text-[12.5px] text-muted">Kapsam: {num(plan.coverage.messages)} / {num(plan.coverage.total_messages)} mesaj, {plan.coverage.months_covered}/{plan.coverage.months_total} ay, {plan.coverage.items} kesit.</p>}
       {e.note && <p className="mt-2 text-[12px] text-muted">{e.note}</p>}
-      {masks.length > 0 && <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[12.5px]"><span className="text-muted">Maskelenen:</span>{masks.map(([k, v]) => <Badge key={k}>{k} × {v}</Badge>)}</div>}
+      {plan.masked
+        ? masks.length > 0 && <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[12.5px]"><span className="text-muted">Maskelenen:</span>{masks.map(([k, v]) => <Badge key={k}>{k} × {v}</Badge>)}</div>
+        : <p className="mt-3 text-[12.5px] text-muted">Maskeleme kapalı: aşağıdaki metin adlar ve iletişim bilgileriyle birlikte olduğu gibi gönderilir.</p>}
       <div className="mt-3 flex flex-wrap gap-1.5">
         {plan.items.map((i) => <Badge key={i.id} tone="accent" className="font-normal">{i.id} · {i.title} ({i.messages})</Badge>)}
         {plan.skipped.length > 0 && <Badge tone="warn">bütçeye sığmayan {plan.skipped.length} kesit atlandı</Badge>}
       </div>
       <details className="group mt-3 text-[13px]">
-        <summary className="flex cursor-pointer list-none items-center gap-1 text-accent"><ChevronDown className="size-4 transition group-open:rotate-180" /> Sağlayıcıya gidecek metni gör (maskelenmiş)</summary>
+        <summary className="flex cursor-pointer list-none items-center gap-1 text-accent"><ChevronDown className="size-4 transition group-open:rotate-180" /> Sağlayıcıya gidecek metni gör{plan.masked ? ' (maskelenmiş)' : ' (maskesiz)'}</summary>
         <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded-xl bg-surface p-3 font-mono text-[12px] leading-relaxed">{plan.preview}</pre>
       </details>
       <div className="mt-4 flex flex-wrap items-center gap-3">

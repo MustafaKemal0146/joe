@@ -589,7 +589,7 @@ func TestPairCanBeScopedToOneConversationWhenNamesAreShared(t *testing.T) {
 
 func TestGoalDepthAndStrongModelFlowIntoPlanSessionAndLedger(t *testing.T) {
 	srv, h, f, me, _ := councilFixture(t)
-	body := map[string]any{"subject_id": me.ID, "persona_ids": []string{"freud", "jung"}, "goal": "Bu ilişkide kim daha çok emek veriyor? Beni 0532 111 22 33 numarasından ara.", "depth": "derin"}
+	body := map[string]any{"subject_id": me.ID, "persona_ids": []string{"freud", "jung"}, "goal": "Bu ilişkide kim daha çok emek veriyor? Beni 0532 111 22 33 numarasından ara.", "depth": "derin", "mask": true}
 	pl := plan(t, h, body)
 	prev, _ := pl["preview"].(string)
 	if !strings.Contains(prev, "## Kullanıcının amacı") || !strings.Contains(prev, "kim daha çok emek veriyor") || strings.Contains(prev, "111 22 33") {

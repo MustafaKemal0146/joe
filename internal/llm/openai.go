@@ -21,12 +21,14 @@ type OpenAI struct {
 	APIKey  string
 	// IncludeUsage stream_options.include_usage göndermeyi açar (çoğu sağlayıcı destekler).
 	IncludeUsage bool
+	// IdleTimeout sağlayıcıdan veri gelmeden beklenecek en uzun süredir (0: DefaultIdleTimeout).
+	IdleTimeout time.Duration
 }
 
 // NewOpenAI makul varsayılanlarla bir aktarım üretir.
 func NewOpenAI(baseURL, apiKey string) *OpenAI {
 	return &OpenAI{
-		HTTP:         &http.Client{Timeout: 0}, // akış uzun sürebilir; iptal ctx ile yapılır
+		HTTP:         &http.Client{Timeout: 0}, // akış uzun sürebilir; susan bağlantıyı IdleTimeout keser
 		BaseURL:      strings.TrimRight(baseURL, "/"),
 		APIKey:       apiKey,
 		IncludeUsage: true,
@@ -187,7 +189,10 @@ func (o *OpenAI) Stream(ctx context.Context, req Request) <-chan Chunk {
 			fail(err)
 			return
 		}
-		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, o.BaseURL+"/chat/completions", bytes.NewReader(payload))
+		// Susan sağlayıcı (başlık gelmiyor ya da akış ortasında duruyor) isteği sonsuza kadar asmasın.
+		reqCtx, idle := watchIdle(ctx, o.IdleTimeout)
+		defer idle.stop()
+		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, o.BaseURL+"/chat/completions", bytes.NewReader(payload))
 		if err != nil {
 			fail(err)
 			return
@@ -203,6 +208,9 @@ func (o *OpenAI) Stream(ctx context.Context, req Request) <-chan Chunk {
 		}
 		resp, err := client.Do(httpReq)
 		if err != nil {
+			if ierr := idle.err(); ierr != nil {
+				err = ierr
+			}
 			fail(err)
 			return
 		}
@@ -217,10 +225,12 @@ func (o *OpenAI) Stream(ctx context.Context, req Request) <-chan Chunk {
 		calls := map[int]*callBuilder{}
 		var usage *Usage
 		finish := ""
+		sawDone := false
 
 		sc := bufio.NewScanner(resp.Body)
 		sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
 		for sc.Scan() {
+			idle.touch() // canlı tutma/yorum satırları da bağlantının yaşadığını gösterir
 			line := sc.Text()
 			if !strings.HasPrefix(line, "data:") {
 				continue
@@ -230,6 +240,7 @@ func (o *OpenAI) Stream(ctx context.Context, req Request) <-chan Chunk {
 				continue
 			}
 			if data == "[DONE]" {
+				sawDone = true
 				break
 			}
 			var ch sseChunk
@@ -293,7 +304,22 @@ func (o *OpenAI) Stream(ctx context.Context, req Request) <-chan Chunk {
 			if ctx.Err() != nil {
 				return
 			}
+			if ierr := idle.err(); ierr != nil {
+				err = ierr
+			}
 			fail(err)
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if ierr := idle.err(); ierr != nil {
+			fail(ierr)
+			return
+		}
+		// Bağlantı [DONE] ve finish_reason gelmeden kapandıysa elimizdeki metin yarımdır: başarı sayılmaz.
+		if !sawDone && finish == "" {
+			fail(ErrIncompleteStream)
 			return
 		}
 

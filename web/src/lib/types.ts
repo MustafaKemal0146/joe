@@ -199,6 +199,8 @@ export interface CouncilPlan {
   cap_usd: number
   preview: string
   mask_report: Record<string, number> | null
+  /** Sağlayıcıya giden metin maskeli mi (kullanıcının seçimi; varsayılan hayır). */
+  masked?: boolean
   pack_tokens: number
   items: { id: string; title: string; kind: string; why: string; messages: number; tokens: number }[]
   skipped: string[]

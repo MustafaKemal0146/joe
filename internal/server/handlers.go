@@ -948,6 +948,7 @@ func (s *Server) reportCouncils(personID int64, n int) []report.CouncilInput {
 				names = append(names, p.Name)
 			}
 		}
+		full, outs = forDisplay(full, outs)
 		out = append(out, report.CouncilInput{Session: full, Outputs: outs, Subjects: names, Personas: ps, Version: version.Version, Loc: s.Loc})
 	}
 	return out

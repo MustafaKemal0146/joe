@@ -1,6 +1,7 @@
 import { Loader2, MessageSquareReply, Send, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EvidenceProvider } from '@/components/Evidence'
+import { MaskToggle } from '@/components/MaskToggle'
 import { Badge, Button, Card, ErrorNote, Spinner } from '@/components/ui'
 import { api } from '@/lib/api'
 import { parseMention, shown } from '@/lib/ask'
@@ -23,6 +24,7 @@ export default function AskTab({ person }: { person: Person }) {
   const [debate, setDebate] = useState(false)
   const [panel, setPanel] = useState<string[]>([])
   const [consent, setConsent] = useState(false)
+  const [masked, setMasked] = useState(false) // varsayılan: maskesiz
   const [follow, setFollow] = useState(true)
   const [target, setTarget] = useState<string | null>(null) // itiraz edilen oturum
   const [jobs, setJobs] = useState<Job[] | null>(null)
@@ -42,11 +44,11 @@ export default function AskTab({ person }: { person: Person }) {
   const persona = mention.persona?.id ?? picked
   const last = thread?.[thread.length - 1]
   const followId = target ?? (follow && last ? last.session.id : undefined)
-  const base = useMemo(() => ({ kind: 'ask', subject_id: person.id, consent: person.is_self || consent }), [person, consent])
+  const base = useMemo(() => ({ kind: 'ask', subject_id: person.id, consent: person.is_self || consent, mask: masked }), [person, consent, masked])
   const ready = mention.question.length >= 3 && (person.is_self || consent) && (!debate || panel.length >= 2)
 
   // Soru ya da seçenek değişince eski maliyet onayı geçersizdir.
-  useEffect(() => { setJobs(null) }, [text, picked, debate, panel, consent, follow, target])
+  useEffect(() => { setJobs(null) }, [text, picked, debate, panel, consent, follow, target, masked])
 
   const bodies = (): Record<string, unknown>[] => debate
     ? panel.map((p) => ({ ...base, question: mention.question, persona_ids: [p] }))
@@ -140,6 +142,7 @@ export default function AskTab({ person }: { person: Person }) {
           )}
           {!debate && last && !target && <label className="flex items-center gap-1.5"><input type="checkbox" className="accent-[var(--accent)]" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> Önceki soruya devam</label>}
           {!person.is_self && <label className="flex items-center gap-1.5"><input type="checkbox" className="accent-[var(--accent)]" checked={consent} onChange={(e) => setConsent(e.target.checked)} /> Verinin bana ait / rızalı olduğunu onaylıyorum</label>}
+          <MaskToggle compact on={masked} onChange={setMasked} />
         </div>
         {debate && (
           <div className="flex flex-wrap gap-1.5">
