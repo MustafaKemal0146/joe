@@ -28,7 +28,7 @@ type OpenAI struct {
 // NewOpenAI makul varsayılanlarla bir aktarım üretir.
 func NewOpenAI(baseURL, apiKey string) *OpenAI {
 	return &OpenAI{
-		HTTP:         &http.Client{Timeout: 0}, // akış uzun sürebilir; susan bağlantıyı IdleTimeout keser
+		HTTP:         newStreamClient(), // toplam süre sınırı yok; ölü bağlantıyı taşıma katmanı yakalar
 		BaseURL:      strings.TrimRight(baseURL, "/"),
 		APIKey:       apiKey,
 		IncludeUsage: true,
@@ -192,6 +192,7 @@ func (o *OpenAI) Stream(ctx context.Context, req Request) <-chan Chunk {
 		// Susan sağlayıcı (başlık gelmiyor ya da akış ortasında duruyor) isteği sonsuza kadar asmasın.
 		reqCtx, idle := watchIdle(ctx, o.IdleTimeout)
 		defer idle.stop()
+		meter := newProgressMeter(ctx)
 		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, o.BaseURL+"/chat/completions", bytes.NewReader(payload))
 		if err != nil {
 			fail(err)
@@ -220,6 +221,8 @@ func (o *OpenAI) Stream(ctx context.Context, req Request) <-chan Chunk {
 			fail(NewProviderError(resp.StatusCode, string(b)))
 			return
 		}
+		idle.connected() // model düşünürken süre tutulmaz
+		meter.connected()
 
 		var text strings.Builder
 		calls := map[int]*callBuilder{}
@@ -230,7 +233,7 @@ func (o *OpenAI) Stream(ctx context.Context, req Request) <-chan Chunk {
 		sc := bufio.NewScanner(resp.Body)
 		sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
 		for sc.Scan() {
-			idle.touch() // canlı tutma/yorum satırları da bağlantının yaşadığını gösterir
+			idle.line(false) // canlı tutma/yorum satırları da bağlantının yaşadığını gösterir
 			line := sc.Text()
 			if !strings.HasPrefix(line, "data:") {
 				continue
@@ -262,6 +265,8 @@ func (o *OpenAI) Stream(ctx context.Context, req Request) <-chan Chunk {
 				finish = *c.FinishReason
 			}
 			if c.Delta.Content != nil && *c.Delta.Content != "" {
+				idle.line(true)
+				meter.content(*c.Delta.Content)
 				text.WriteString(*c.Delta.Content)
 				if !send(Chunk{Kind: ChunkText, Text: *c.Delta.Content}) {
 					return
@@ -272,11 +277,15 @@ func (o *OpenAI) Stream(ctx context.Context, req Request) <-chan Chunk {
 				r = c.Delta.Reasoning
 			}
 			if r != nil && *r != "" {
+				idle.line(true)
+				meter.reasoning(*r)
 				if !send(Chunk{Kind: ChunkReasoning, Text: *r}) {
 					return
 				}
 			}
 			for _, tc := range c.Delta.ToolCalls {
+				idle.line(true)
+				meter.content(tc.Function.Name + tc.Function.Arguments)
 				idx := tc.Index
 				b := calls[idx]
 				// Bazı sağlayıcılar index'i hep 0 gönderir; yeni bir id gelirse yeni çağrıdır.

@@ -1,5 +1,6 @@
 import { AlertTriangle, ChevronDown, Download, Loader2, RotateCcw, Square } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
+import { CouncilProgress } from '@/components/CouncilProgress'
 import { CiteToggle, Cites, EvidenceProvider } from '@/components/Evidence'
 import { Avatar, Badge, Button, Card, Empty, ErrorNote, Panel, Spinner } from '@/components/ui'
 import { api } from '@/lib/api'
@@ -86,9 +87,10 @@ export default function CouncilSessionPage({ id }: { id: string }) {
   const personas = useAsync(() => api.personas(), [])
   const [detail, setDetail] = useState<CouncilDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [fetchedAt, setFetchedAt] = useState(0)
 
   const load = useCallback(async () => {
-    try { setDetail(await api.council(id)); setError(null) } catch (e) { setError(e instanceof Error ? e.message : 'Okunamadı') }
+    try { setDetail(await api.council(id)); setFetchedAt(Date.now()); setError(null) } catch (e) { setError(e instanceof Error ? e.message : 'Okunamadı') }
   }, [id])
   useEffect(() => { void load() }, [load])
   const active = !!detail && (detail.running || !TERMINAL.has(detail.session.status))
@@ -140,6 +142,7 @@ export default function CouncilSessionPage({ id }: { id: string }) {
         <span>Bunlar kuramsal okumalardır; <b>klinik tanı ya da yargı değildir</b>. Her iddia, tıklanabilir kanıt kimliklerine bağlıdır ve yanında alternatif açıklama vardır.</span>
       </Card>
 
+      {active && <CouncilProgress detail={detail} names={new Map([...byPersona].map(([pid, p]) => [pid, p.name]))} fetchedAt={fetchedAt} />}
       {s.kind === 'ask' ? (
         answer ? <AnswerCard o={answer} /> : <Spinner label="Yanıt hazırlanıyor…" />
       ) : (

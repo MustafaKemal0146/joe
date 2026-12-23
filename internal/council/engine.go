@@ -71,6 +71,8 @@ type Engine struct {
 	StrongModel string
 	// Depth "derin" ise persona aşamasından önce dönem özetleri üretilir.
 	Depth string
+	// Progress, her çağrının canlı akış durumunu bildirir (nil: bildirim yok).
+	Progress ProgressFunc
 
 	mu       sync.Mutex
 	reserved float64
@@ -240,6 +242,7 @@ func (e *Engine) save(o store.CouncilOutput) {
 func (e *Engine) runPersona(ctx context.Context, sess store.CouncilSession, p personas.Persona, valid map[string]bool, extra string) {
 	out := store.CouncilOutput{SessionID: sess.ID, Stage: "persona", PersonaID: p.ID, Status: store.OutRunning}
 	e.save(out)
+	ctx = e.track(ctx, sess.ID, "persona", p.ID)
 	note := ""
 	if sess.Kind == "pair" {
 		note = pairNote
@@ -468,10 +471,11 @@ func (e *Engine) Run(ctx context.Context, sessionID string) error {
 			user += "\n\n" + extraText
 		}
 		key := store.CacheKey(sess.PackHash, "moderator", e.strong().model, personas.PromptVersion, hash(summary, cited, extraText))
-		res, cerr := e.callOn(ctx, e.strong(), sess.ID, "moderator", moderatorSystem, user, ModeratorMaxOut, key)
+		sctx := e.track(ctx, sess.ID, "moderator", "")
+		res, cerr := e.callOn(sctx, e.strong(), sess.ID, "moderator", moderatorSystem, user, ModeratorMaxOut, key)
 		if cerr == nil {
 			var mod Moderator
-			fixed, attempts, perr := e.withRepair(ctx, sess.ID, "moderator", moderatorSystem, res, func(raw string) error {
+			fixed, attempts, perr := e.withRepair(sctx, sess.ID, "moderator", moderatorSystem, res, func(raw string) error {
 				m, err := ParseModerator(raw)
 				if err == nil {
 					mod = m
@@ -525,10 +529,11 @@ func (e *Engine) Run(ctx context.Context, sessionID string) error {
 			user += pairSynthesisNote(sess)
 		}
 		key := store.CacheKey(sess.PackHash, "synthesis", e.strong().model, personas.PromptVersion, hash(summary, modJSON, cited, extraText))
-		res, cerr := e.callOn(ctx, e.strong(), sess.ID, "synthesis", synthesisSystem, user, SynthesisMaxOut, key)
+		sctx := e.track(ctx, sess.ID, "synthesis", "")
+		res, cerr := e.callOn(sctx, e.strong(), sess.ID, "synthesis", synthesisSystem, user, SynthesisMaxOut, key)
 		if cerr == nil {
 			var syn Synthesis
-			fixed, attempts, perr := e.withRepair(ctx, sess.ID, "synthesis", synthesisSystem, res, func(raw string) error {
+			fixed, attempts, perr := e.withRepair(sctx, sess.ID, "synthesis", synthesisSystem, res, func(raw string) error {
 				s, err := ParseSynthesis(raw)
 				if err == nil {
 					syn = s

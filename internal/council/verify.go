@@ -122,6 +122,7 @@ func verifyPrompt(refs []claimRef, blocks map[string]string) string {
 func (e *Engine) runVerify(ctx context.Context, sess store.CouncilSession, syn Synthesis) {
 	o := store.CouncilOutput{SessionID: sess.ID, Stage: "verify", Status: store.OutRunning}
 	e.save(o)
+	ctx = e.track(ctx, sess.ID, "verify", "")
 	refs := claimRefs(syn)
 	blocks := kBlocks(sess.PackText)
 	var all Verification

@@ -30,7 +30,7 @@ type Anthropic struct {
 // NewAnthropic makul varsayılanlarla bir aktarım üretir.
 func NewAnthropic(baseURL, apiKey string) *Anthropic {
 	return &Anthropic{
-		HTTP:    &http.Client{Timeout: 0},
+		HTTP:    newStreamClient(),
 		BaseURL: strings.TrimRight(baseURL, "/"),
 		APIKey:  apiKey,
 	}
@@ -275,6 +275,7 @@ func (a *Anthropic) Stream(ctx context.Context, req Request) <-chan Chunk {
 		}
 		reqCtx, idle := watchIdle(ctx, a.IdleTimeout)
 		defer idle.stop()
+		meter := newProgressMeter(ctx)
 		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, a.BaseURL+"/messages", bytes.NewReader(payload))
 		if err != nil {
 			fail(err)
@@ -304,6 +305,8 @@ func (a *Anthropic) Stream(ctx context.Context, req Request) <-chan Chunk {
 			fail(NewProviderError(resp.StatusCode, string(b)))
 			return
 		}
+		idle.connected() // model düşünürken süre tutulmaz
+		meter.connected()
 
 		var text strings.Builder
 		blocks := map[int]*anthropicBlock{}
@@ -314,7 +317,7 @@ func (a *Anthropic) Stream(ctx context.Context, req Request) <-chan Chunk {
 		sc := bufio.NewScanner(resp.Body)
 		sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
 		for sc.Scan() {
-			idle.touch()
+			idle.line(false)
 			line := sc.Text()
 			if !strings.HasPrefix(line, "data:") {
 				continue
@@ -365,6 +368,8 @@ func (a *Anthropic) Stream(ctx context.Context, req Request) <-chan Chunk {
 				switch ev.Delta.Type {
 				case "text_delta":
 					if ev.Delta.Text != "" {
+						idle.line(true)
+						meter.content(ev.Delta.Text)
 						text.WriteString(ev.Delta.Text)
 						if !send(Chunk{Kind: ChunkText, Text: ev.Delta.Text}) {
 							return
@@ -372,11 +377,15 @@ func (a *Anthropic) Stream(ctx context.Context, req Request) <-chan Chunk {
 					}
 				case "thinking_delta":
 					if ev.Delta.Thinking != "" {
+						idle.line(true)
+						meter.reasoning(ev.Delta.Thinking)
 						if !send(Chunk{Kind: ChunkReasoning, Text: ev.Delta.Thinking}) {
 							return
 						}
 					}
 				case "input_json_delta":
+					idle.line(true)
+					meter.content(ev.Delta.PartialJSON)
 					b.args.WriteString(ev.Delta.PartialJSON)
 				}
 			case "message_delta":

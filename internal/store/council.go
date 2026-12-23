@@ -119,6 +119,32 @@ func (s *Store) Councils(limit int) ([]CouncilSession, error) {
 	return out, rows.Err()
 }
 
+// FinishedCouncils aynı türde biten son oturumların yalnızca zaman ve ayar alanlarını döndürür (kanıt paketi
+// okunmaz; ilerleme ekranında süre tahmini için sık çağrılır).
+func (s *Store) FinishedCouncils(kind string, limit int) ([]CouncilSession, error) {
+	rows, err := s.db.Query(`SELECT id,kind,status,estimate_json,created_at,updated_at FROM council_sessions
+		WHERE status=? AND kind=? ORDER BY created_at DESC, id DESC LIMIT ?`, CouncilDone, kind, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []CouncilSession{}
+	for rows.Next() {
+		var c CouncilSession
+		var est string
+		var created, updated int64
+		if err := rows.Scan(&c.ID, &c.Kind, &c.Status, &est, &created, &updated); err != nil {
+			return nil, err
+		}
+		if est != "" {
+			c.EstimateRaw = json.RawMessage(est)
+		}
+		c.CreatedAt, c.UpdatedAt = fromMS(created), fromMS(updated)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 // SetCouncilStatus durumu (ve hata metnini) günceller.
 func (s *Store) SetCouncilStatus(id, status, errMsg string) error {
 	res, err := s.db.Exec(`UPDATE council_sessions SET status=?, error=?, updated_at=? WHERE id=?`, status, errMsg, time.Now().UnixMilli(), id)

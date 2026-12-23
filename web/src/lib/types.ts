@@ -236,7 +236,15 @@ export interface CouncilOutputRow {
   output?: unknown; audit?: { violations: AuditViolation[] | null; cited: string[] | null }
   prompt_tokens: number; completion_tokens: number; cost_usd: number; from_cache: boolean; attempts: number; error?: string
 }
-export interface CouncilDetail { session: CouncilSessionRow; outputs: CouncilOutputRow[]; spent_usd: number; running: boolean }
+/** Bir aşamanın canlı akış durumu: gerçekten gelen verinin sayacıdır, tahmini yüzde değildir. */
+export interface LiveStep {
+  stage: string; persona_id: string
+  phase: 'connecting' | 'thinking' | 'writing'
+  reasoning_chars: number; content_chars: number
+  attempt: number; elapsed_ms: number; idle_ms: number
+}
+export interface CouncilLive { elapsed_ms: number; steps: LiveStep[]; eta?: { median_ms: number; samples: number } }
+export interface CouncilDetail { session: CouncilSessionRow; outputs: CouncilOutputRow[]; spent_usd: number; running: boolean; live?: CouncilLive }
 
 export interface PersonaOutput {
   abstain: boolean; abstain_reason: string

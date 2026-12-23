@@ -119,6 +119,7 @@ func (e *Engine) runDigests(ctx context.Context, sess store.CouncilSession, exis
 			user := b.String()
 			o := store.CouncilOutput{SessionID: sess.ID, Stage: "digest", PersonaID: pid, Status: store.OutRunning}
 			e.save(o)
+			ctx := e.track(ctx, sess.ID, "digest", pid)
 			key := store.CacheKey(sess.PackHash, "digest", e.Model, personasVersion(), pid, hash(user))
 			res, err := e.call(ctx, sess.ID, "digest", digestSystem, user, DigestMaxOut, key)
 			if err != nil {

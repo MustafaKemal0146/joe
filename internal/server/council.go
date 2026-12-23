@@ -35,6 +35,7 @@ type councilRuns struct {
 	mu     sync.Mutex
 	cancel map[string]context.CancelFunc
 	wg     sync.WaitGroup
+	live   liveBoard
 }
 
 type councilRequest struct {
@@ -496,8 +497,10 @@ func (s *Server) runCouncil(id string) {
 	s.runs.cancel[id] = cancel
 	s.runs.wg.Add(1)
 	s.runs.mu.Unlock()
+	s.runs.live.begin(id)
 	go func() {
 		defer func() {
+			s.runs.live.end(id)
 			s.runs.mu.Lock()
 			delete(s.runs.cancel, id)
 			s.runs.mu.Unlock()
@@ -513,6 +516,7 @@ func (s *Server) runCouncil(id string) {
 			_ = s.Store.SetCouncilStatus(id, store.CouncilFailed, err.Error())
 			return
 		}
+		eng.Progress = s.runs.live.update
 		if err := eng.Run(ctx, id); err != nil {
 			_ = s.Store.SetCouncilStatus(id, store.CouncilFailed, "motor hatası: "+err.Error())
 		}
@@ -575,8 +579,19 @@ func (s *Server) councilGet(w http.ResponseWriter, r *http.Request) {
 	s.runs.mu.Lock()
 	_, running := s.runs.cancel[id]
 	s.runs.mu.Unlock()
+	resp := map[string]any{"spent_usd": spent, "running": running}
+	if elapsed, steps, ok := s.runs.live.snapshot(id); ok && running {
+		live := map[string]any{"elapsed_ms": elapsed, "steps": steps}
+		if past, err := s.Store.FinishedCouncils(sess.Kind, 50); err == nil {
+			if med, n, ok := eta(past, sess); ok {
+				live["eta"] = map[string]any{"median_ms": med, "samples": n}
+			}
+		}
+		resp["live"] = live
+	}
 	sess, outs = forDisplay(sess, outs)
-	writeJSON(w, 200, map[string]any{"session": sess, "outputs": outs, "spent_usd": spent, "running": running})
+	resp["session"], resp["outputs"] = sess, outs
+	writeJSON(w, 200, resp)
 }
 
 func (s *Server) councilCancel(w http.ResponseWriter, r *http.Request) {

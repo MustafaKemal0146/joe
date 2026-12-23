@@ -25,6 +25,7 @@ func (e *Engine) runAsk(ctx context.Context, sess store.CouncilSession) error {
 		out.PersonaID = sess.PersonaIDs[0]
 	}
 	e.save(out)
+	ctx = e.track(ctx, sess.ID, "answer", out.PersonaID)
 	user := sess.PackText + "\n\n# Soru\n" + sess.Question
 	if out.PersonaID != "" {
 		if p, ok := e.persona(out.PersonaID); ok {
