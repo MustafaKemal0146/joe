@@ -1,6 +1,6 @@
 import { EyeOff } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { GraphView } from '@/components/Graph'
+import { MapCanvas } from '@/components/MapCanvas'
 import { Avatar, Badge, Button, Card, Empty, ErrorNote, Spinner } from '@/components/ui'
 import { api } from '@/lib/api'
 import { useAsync, useData } from '@/lib/data'
@@ -58,11 +58,11 @@ export default function EgoNetwork({ personId }: { personId: number }) {
   )
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
+    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px] items-start">
       <Card className="relative overflow-hidden">
-        <div className="aspect-[640/420] w-full"><GraphView graph={graph} selected={sel} onSelect={setSel} /></div>
+        <MapCanvas graph={graph} selected={sel} onSelect={setSel} personal/>
         <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-2.5 text-[12.5px] text-muted">
-          <span>{num(e.neighbors.length)} / {num(e.total_neighbors)} bağlantı · {num(near.length)} yakın çevre · çizgi kalınlığı etkileşim gücü</span>
+          <span>{num(e.neighbors.length)} / {num(e.total_neighbors)} bağlantı · {num(near.length)} yakın çevre</span>
           {e.total_neighbors > max && <button className="text-accent" onClick={() => setMax(Math.min(150, max + 40))}>Daha fazla göster</button>}
         </div>
       </Card>

@@ -1,9 +1,9 @@
 import { useConfirm } from '@/components/Confirm'
-import { EyeOff, Link2, Network, Trash2, Undo2 } from 'lucide-react'
+import { EyeOff, X, UserRound, Link2, Network, Trash2, Undo2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import EgoNetwork, { KIND } from '@/components/EgoNetwork'
-import { GraphView } from '@/components/Graph'
-import { Avatar, Badge, Button, Card, Empty, ErrorNote, PageHeader, Spinner } from '@/components/ui'
+import { MapCanvas, MapSummary } from '@/components/MapCanvas'
+import { Avatar, Badge, Button, Card, Empty, ErrorNote, Spinner } from '@/components/ui'
 import { api } from '@/lib/api'
 import { useAsync, useData } from '@/lib/data'
 import { num } from '@/lib/fmt'
@@ -51,11 +51,12 @@ export default function MapPage() {
 
   return (
     <>
-      <PageHeader title="İlişki haritası" sub="Mesajlar, tepkiler, beğeniler, yorumlar, hikâye etkileşimleri, aramalar ve takip ilişkileri tek ağda." />
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <div className="inline-flex rounded-full bg-raised p-0.5 text-[13px]" role="tablist" aria-label="Harita türü">
-          {([['genel', 'Genel'], ['kisi', 'Kişi bazlı']] as const).map(([id, label]) => (
-            <button key={id} role="tab" aria-selected={mode === id} onClick={() => { setMode(id); setSel(null) }} className={`rounded-full px-4 py-1.5 ${mode === id ? 'bg-surface font-medium shadow-sm' : 'text-muted'}`}>{label}</button>
+      <div className="map-heading">
+        <div><h1>İlişki haritası</h1><p>Bağlantıları keşfet, iletişimin zaman içinde nasıl değiştiğini gör.</p></div>
+        <div className="flex flex-wrap gap-2">
+        <div className="map-tabs" role="tablist" aria-label="Harita türü">
+          {([['genel','Genel',Network],['kisi','Kişi bazlı',UserRound]] as const).map(([id,label,Icon])=>(
+            <button key={id} role="tab" aria-selected={mode===id} onClick={()=>{setMode(id);setSel(null)}}><Icon size={15}/>{label}</button>
           ))}
         </div>
         {mode === 'kisi' && people.length > 0 && (
@@ -64,23 +65,24 @@ export default function MapPage() {
           </select>
         )}
       </div>
+      </div>
       {mode === 'kisi' ? (people.length === 0 ? <Empty icon={<Network className="size-8" />} title="Önce bir kişi dosyası aç">Kişi bazlı harita, seçtiğin kişinin çevresini gösterir.</Empty> : <EgoNetwork key={personId + ':' + bump} personId={personId} />) : graph.loading ? <Spinner label="Harita kuruluyor…" /> : graph.error ? <ErrorNote>{graph.error}</ErrorNote> : !g || g.nodes.length < 2 ? (
         <Empty icon={<Network className="size-8" />} title="Harita için yeterli veri yok">Bir kaynak içe aktarıp hesap sahibini doğruladığında burada sahibin çevresi görünür.</Empty>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_310px] items-start">
           <Card className="relative overflow-hidden">
-            <div className="aspect-[640/420] w-full"><GraphView graph={g} selected={sel} onSelect={setSel} /></div>
-            <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-2.5 text-[12.5px] text-muted">
-              <span>{num(g.nodes.length)} / {num(g.total_nodes)} düğüm · çizgi kalınlığı etkileşim gücü</span>
+            <MapCanvas graph={g} selected={sel} onSelect={setSel} />
+            {g.total_nodes>g.nodes.length&&<div className="flex items-center justify-between gap-3 border-t border-line px-4 py-2.5 text-[12.5px] text-muted">
+              <span>{num(g.nodes.length)} / {num(g.total_nodes)} kişi</span>
               {g.total_nodes > max && <button className="text-accent" onClick={() => setMax(Math.min(200, max + 40))}>Daha fazla göster</button>}
-            </div>
+            </div>}
           </Card>
           <div className="space-y-4">
             <Card className="p-4">
               {node ? (
                 <>
                   <div className="flex items-center gap-3">
-                    <Avatar name={node.label} size={40} />
+                    <button className="order-last ml-auto text-muted" aria-label="Seçimi kaldır" onClick={()=>setSel(null)}><X size={17}/></button><Avatar name={node.label} size={40} />
                     <div className="min-w-0">
                       <div className="truncate text-[15px] font-semibold">{node.label}</div>
                       <div className="flex gap-1.5">{node.is_owner && <Badge tone="accent">hesap sahibi</Badge>}{node.person_id ? <Badge tone="ok">kişi dosyası</Badge> : <Badge>dosyası yok</Badge>}</div>
@@ -109,7 +111,7 @@ export default function MapPage() {
                     })}
                   </div>
                 </>
-              ) : <p className="text-[13px] text-muted">Bir düğüme tıkla: kimlerle, hangi kanaldan, ne kadar etkileştiğini göreceksin.</p>}
+              ) : <MapSummary graph={g} kinds={KIND} choose={setSel}/>}
             </Card>
             {(sugg.data?.length ?? 0) > 0 && (
               <Card className="p-4">

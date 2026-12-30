@@ -27,10 +27,11 @@ import (
 
 // Server API sunucusudur.
 type Server struct {
-	Store *store.Store
-	Cfg   *config.Holder
-	UI    fs.FS
-	Loc   *time.Location
+	chatMu sync.Mutex
+	Store  *store.Store
+	Cfg    *config.Holder
+	UI     fs.FS
+	Loc    *time.Location
 	// TempDir yüklenen dosyaların geçici olarak yazıldığı klasördür.
 	TempDir string
 

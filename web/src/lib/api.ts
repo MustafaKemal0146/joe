@@ -1,5 +1,5 @@
 import type {
-  AppState, Ego, Guide, Highlight, MetaView, OsintPlan, PersonOverview, EmbedDiscovery, OsintFinding, OsintRun, OsintSites, ChatDetail, ChatMessage, ChatSession, PersonNote, CouncilDetail, EmbedStatus, CouncilPlan, CouncilSessionRow, PersonaInfo, Comparison, Contact, Graph, ImportResult, LinkSuggestion, Person, Profile, SearchHit,
+  ChatPreview, ChatRequest, AppState, Ego, Guide, Highlight, MetaView, OsintPlan, PersonOverview, EmbedDiscovery, OsintFinding, OsintRun, OsintSites, ChatDetail, ChatMessage, ChatSession, PersonNote, CouncilDetail, EmbedStatus, CouncilPlan, CouncilSessionRow, PersonaInfo, Comparison, Contact, Graph, ImportResult, LinkSuggestion, Person, Profile, SearchHit,
   Risk, Settings, Topics, Source, Spend, TimelineItem,
 } from './types'
 
@@ -85,8 +85,9 @@ export const api = {
   chat: (id: string) => call<ChatDetail>('GET', `/chats/${id}`),
   renameChat: (id: string, title: string) => call<ChatSession>('PATCH', `/chats/${id}`, { title }),
   deleteChat: (id: string) => call<void>('DELETE', `/chats/${id}`),
-  sendChat: (id: string, text: string) =>
-    call<{ messages: ChatMessage[]; actions: ChatDetail['actions']; session: ChatSession; error?: string }>('POST', `/chats/${id}/messages`, { text }),
+  previewChat:(id:string,body:ChatRequest)=>call<ChatPreview>('POST',`/chats/${id}/messages`,{...body,preview:true}),
+  sendChat: (id: string, text: string | ChatRequest) =>
+    call<{ messages: ChatMessage[]; actions: ChatDetail['actions']; session: ChatSession; error?: string }>('POST', `/chats/${id}/messages`, typeof text==='string'?{text}:text),
   confirmAction: (id: string, aid: string) => call<ChatDetail>('POST', `/chats/${id}/actions/${aid}/confirm`),
   rejectAction: (id: string, aid: string) => call<ChatDetail>('POST', `/chats/${id}/actions/${aid}/reject`),
   notes: (personId: number) => call<PersonNote[]>('GET', `/people/${personId}/notes`),

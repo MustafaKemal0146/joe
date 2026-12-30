@@ -65,6 +65,7 @@ var ErrBudget = errors.New("sohbet bütçesi doldu")
 
 // Engine sohbet motorudur.
 type Engine struct {
+	Options   Options
 	Store     *store.Store
 	Model     Model
 	Env       Env
@@ -88,6 +89,10 @@ type Card struct {
 
 // Meta mesaj meta verisidir.
 type Meta struct {
+	Local  bool   `json:"local,omitempty"`
+	Widget string `json:"widget,omitempty"`
+	Person int64  `json:"person,omitempty"`
+	Report string `json:"report,omitempty"`
 	Cards  []Card `json:"cards,omitempty"`
 	Tool   string `json:"tool,omitempty"`
 	Routed bool   `json:"routed,omitempty"`
@@ -111,6 +116,9 @@ Kurallar (hepsi bağlayıcıdır):
 6. Kimlik birleştirmeyi (add_identity) yalnızca kullanıcı açıkça söylerse öner; tahminle birleştirme.
 7. Ham mesaj metni göremezsin; yalnızca metrik özetleri görürsün. Bunu kullanıcıya gerekirse açıkla.`
 
+func personContext(id int64) string {
+	return fmt.Sprintf("[Bağlam: bu sohbet #%d numaralı kişi dosyasına bağlı.]", id)
+}
 func newID() string {
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
@@ -129,6 +137,11 @@ func toolDefs() []llm.ToolDef {
 func history(msgs []store.ChatMessage) []llm.Message {
 	var turns []store.ChatMessage
 	for _, m := range msgs {
+		var meta Meta
+		_ = json.Unmarshal(m.Meta, &meta)
+		if meta.Local {
+			continue
+		}
 		if m.Role == "user" || (m.Role == "assistant" && strings.TrimSpace(m.Content) != "") {
 			turns = append(turns, m)
 		}
@@ -187,7 +200,8 @@ func (e *Engine) Turn(ctx context.Context, sessionID, text string) ([]store.Chat
 	if err != nil {
 		return nil, err
 	}
-	if err := add(store.ChatMessage{Role: "user", Content: text}); err != nil {
+	r, local := e.localReply(text, sess)
+	if err := add(store.ChatMessage{Role: "user", Content: text, Meta: marshal(Meta{Local: local})}); err != nil {
 		return nil, err
 	}
 	// İlk mesaj sohbetin başlığı olur (deterministik; model çağrısı yok).
@@ -206,12 +220,8 @@ func (e *Engine) Turn(ctx context.Context, sessionID, text string) ([]store.Chat
 	}
 
 	// 2) Deterministik yönlendirme: para harcamaz, bütçe dolsa da çalışır.
-	r, ok := Route(text, e.Env, sess.SpentUSD, e.CapUSD)
-	if !ok {
-		r, ok = RouteIntent(text, e.Env)
-	}
-	if ok {
-		m := Meta{Routed: true}
+	if local {
+		m := Meta{Routed: true, Local: true, Widget: e.Options.Widget, Person: e.Options.Person, Report: e.Options.Report}
 		if r.Nav != nil {
 			m.Cards = []Card{{Type: "nav", Label: r.Nav.Label, To: r.Nav.To}}
 		}
@@ -219,10 +229,7 @@ func (e *Engine) Turn(ctx context.Context, sessionID, text string) ([]store.Chat
 	}
 
 	// 3) Model döngüsü
-	msgs := append(history(prior), llm.Message{Role: llm.RoleUser, Content: text})
-	if sess.PersonID > 0 {
-		msgs = append([]llm.Message{{Role: llm.RoleUser, Content: fmt.Sprintf("[Bağlam: bu sohbet #%d numaralı kişi dosyasına bağlı.]", sess.PersonID)}}, msgs...)
-	}
+	msgs := e.messages(sess, prior, text)
 	var cards []Card
 	var total float64
 	for round := 0; round < MaxToolRounds; round++ {
@@ -236,6 +243,9 @@ func (e *Engine) Turn(ctx context.Context, sessionID, text string) ([]store.Chat
 			return added, err
 		}
 		total += cost
+		if e.Options.Mask && len(reply.ToolCalls) > 0 {
+			return added, errors.New("maskeli sohbette araçlar kapalı")
+		}
 		if len(reply.ToolCalls) == 0 {
 			if len(cards) > maxCardsPerMsg {
 				cards = cards[:maxCardsPerMsg]
@@ -258,7 +268,7 @@ func (e *Engine) Turn(ctx context.Context, sessionID, text string) ([]store.Chat
 
 // callModel bütçe kapısından geçip modeli çağırır ve defteri günceller.
 func (e *Engine) callModel(ctx context.Context, sessionID string, msgs []llm.Message) (llm.Message, float64, error) {
-	est := budget.Compute(budget.Plan{Model: e.ModelName, SharedPrefixTokens: approxTokens(msgs), Calls: 1, OutputTokensPerCall: chatMaxOut})
+	est := budget.Compute(budget.Plan{Model: e.ModelName, SharedPrefixTokens: e.tokens(msgs), Calls: 1, OutputTokensPerCall: chatMaxOut})
 	spent, err := e.Store.SessionSpend("chat:" + sessionID)
 	if err != nil {
 		return llm.Message{}, 0, err
@@ -268,12 +278,16 @@ func (e *Engine) callModel(ctx context.Context, sessionID string, msgs []llm.Mes
 	}
 	full := append([]llm.Message{{Role: llm.RoleSystem, Content: systemPrompt}}, msgs...)
 	temp := 0.3
-	reply, usage, err := e.Model.Chat(ctx, llm.Request{Model: e.ModelName, Messages: full, Tools: toolDefs(), MaxTokens: chatMaxOut, Temperature: &temp})
+	tools := toolDefs()
+	if e.Options.Mask {
+		tools = nil
+	}
+	reply, usage, err := e.Model.Chat(ctx, llm.Request{Model: e.ModelName, Messages: full, Tools: tools, MaxTokens: chatMaxOut, Temperature: &temp})
 	if err != nil {
 		return llm.Message{}, 0, err
 	}
 	if usage.Total() == 0 {
-		usage = llm.Usage{PromptTokens: approxTokens(msgs), CompletionTokens: budget.EstimateTokens(reply.Content)}
+		usage = llm.Usage{PromptTokens: e.tokens(msgs), CompletionTokens: budget.EstimateTokens(reply.Content)}
 	}
 	cost, _ := llm.EstimateCost(e.ModelName, usage.PromptTokens, usage.CompletionTokens)
 	if err := e.Store.RecordUsage(store.Usage{Session: "chat:" + sessionID, Kind: "chat", Provider: e.Provider, Model: e.ModelName,

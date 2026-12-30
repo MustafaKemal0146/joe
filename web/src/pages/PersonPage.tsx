@@ -1,3 +1,4 @@
+import { Insights } from '@/components/Insights'
 import { useConfirm } from '@/components/Confirm'
 import { Download, History, Sparkles, Trash2 } from 'lucide-react'
 import { useState } from 'react'
@@ -12,9 +13,9 @@ import { date, dateShort, duration, hourLabel, month, num, pct, platformName } f
 import { go, href } from '@/lib/router'
 import type { Activity, Partner, Person, Profile, TimelineItem, Topic } from '@/lib/types'
 
-type Tab = 'ozet' | 'ritim' | 'konular' | 'sohbetler' | 'gruplar' | 'instagram' | 'osint' | 'cizelge' | 'cevre' | 'sor' | 'konseyler' | 'kimlik'
+type Tab = 'iletisim' | 'ozet' | 'ritim' | 'konular' | 'sohbetler' | 'gruplar' | 'instagram' | 'osint' | 'cizelge' | 'cevre' | 'sor' | 'konseyler' | 'kimlik'
 const TABS: { id: Tab; label: string }[] = [
-  { id: 'ozet', label: 'Özet' }, { id: 'cevre', label: 'Çevre' }, { id: 'sor', label: 'Sor' }, { id: 'konseyler', label: 'Geçmiş konseyler' }, { id: 'ritim', label: 'Ritim' }, { id: 'konular', label: 'Konular' }, { id: 'sohbetler', label: 'Sohbetler' }, { id: 'gruplar', label: 'Gruplar' },
+  { id: 'ozet', label: 'Özet' }, { id: 'iletisim', label: 'İletişim' }, { id: 'cevre', label: 'Çevre' }, { id: 'sor', label: 'Sor' }, { id: 'konseyler', label: 'Geçmiş konseyler' }, { id: 'ritim', label: 'Ritim' }, { id: 'konular', label: 'Konular' }, { id: 'sohbetler', label: 'Sohbetler' }, { id: 'gruplar', label: 'Gruplar' },
   { id: 'instagram', label: 'Instagram' }, { id: 'osint', label: 'OSINT' }, { id: 'cizelge', label: 'Zaman çizelgesi' }, { id: 'kimlik', label: 'Kimlikler' },
 ]
 
@@ -48,6 +49,7 @@ export default function PersonPage({ id }: { id: number }) {
       {tab === 'konseyler' ? <PastCouncils personId={person.id} /> : tab === 'cevre' ? <EgoNetwork personId={person.id} /> : tab === 'sor' ? <AskTab person={person} /> : tab === 'kimlik' ? <Identities person={person} /> : profile.loading ? <Spinner label="Metrikler hesaplanıyor…" /> : profile.error ? <ErrorNote>{profile.error}</ErrorNote> : p && (
         <>
           {tab === 'ozet' && <><RiskBanner id={id} /><Overview p={p} /></>}
+          {tab === 'iletisim' && <Insights p={p} />}
           {tab === 'ritim' && <Rhythm p={p} />}
           {tab === 'konular' && <TopicsTab id={id} />}
           {tab === 'sohbetler' && <Chats p={p} />}
@@ -413,7 +415,7 @@ const KIND: Record<string, { label: string; tone: 'neutral' | 'accent' | 'ok' | 
   keyword: { label: 'anahtar sözcük', tone: 'ig' }, profile: { label: 'profil', tone: 'accent' }, interest: { label: 'ilgi', tone: 'ig' }, search: { label: 'arama', tone: 'ig' }, period: { label: 'dönem', tone: 'neutral' },
 }
 
-function Timeline({ id }: { id: number }) {
+export function Timeline({ id }: { id: number }) {
   const { data, error, loading } = useAsync(() => api.timeline(id), [id])
   const [filter, setFilter] = useState<string | null>(null)
   const [important, setImportant] = useState(true)

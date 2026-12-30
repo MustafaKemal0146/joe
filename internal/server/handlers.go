@@ -805,7 +805,10 @@ func (s *Server) profileOf(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, 200, s.profileFor(p, c, subj))
+	writeJSON(w, 200, struct {
+		analytics.Profile
+		Expressions analytics.Expressions `json:"expressions"`
+	}{s.profileFor(p, c, subj), analytics.ExpressionCounts(subj.Msgs(c), analytics.Options{Loc: s.Loc})})
 }
 
 func (s *Server) timelineOf(w http.ResponseWriter, r *http.Request) {

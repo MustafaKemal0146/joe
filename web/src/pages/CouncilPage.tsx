@@ -79,9 +79,32 @@ export default function CouncilPage({ query }: { query: URLSearchParams }) {
     catch (e) { setError(e instanceof Error ? e.message : 'Başlatılamadı'); setPlan(null) } finally { setBusy(false) }
   }
 
+  const archive=<>
+      <h2 className="mb-3 mt-3 text-[17px] font-semibold tracking-tight">Geçmiş · Kayıtlı raporlar</h2><p className="text-sm text-muted mb-3">Açmak ücretsizdir. Yeni bir analiz başlatılmaz.</p>
+      {history.error ? <ErrorNote>{history.error}</ErrorNote> : history.loading ? <Spinner /> : (history.data?.length ?? 0) === 0 ? <p className="text-[13px] text-muted">Henüz analiz yok.</p> : (
+        <Card className="mb-6 divide-y divide-line">
+          {history.data!.map((c) => {
+            const st = STATUS_LABEL[c.status] ?? { text: c.status, tone: 'neutral' as const }
+            const who = c.subject_ids.map((id) => people.find((p) => p.id === id)?.name ?? `#${id}`).join(' × ')
+            return (
+              <div key={c.id} className="flex items-center gap-3 px-4 py-3">
+                <a href={href(`/konsey/${c.id}`)} className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 truncate text-[14px] font-medium">{who}<Badge tone={st.tone}>{st.text}</Badge>{c.running && <span className="pulse-soft size-2 rounded-full bg-accent" />}</div>
+                  <div className="truncate text-[12.5px] text-muted">{c.kind === 'ask' ? `Soru: ${c.question}` : `${c.persona_ids.length} merceğin analizi`} · {dateTime(c.created_at)}</div>
+                </a>
+                <a className="text-accent text-sm" href={href(`/konsey/${c.id}`)}>Aç →</a>
+                <span className="hidden sm:block text-[13px] tabular-nums text-muted">{usd(c.spent_usd ?? 0)}</span>
+                <Button variant="ghost" size="sm" aria-label="Sil" onClick={async () => { if (await confirm({ title: 'Bu analiz silinsin mi?', message: 'Analizin tüm mercek çıktıları, moderatör özeti ve genel değerlendirmesi silinir.', confirmLabel: 'Analizi sil' })) { try { await api.councilDelete(c.id); toast('Silindi.'); history.setData((history.data ?? []).filter((x) => x.id !== c.id)) } catch (e) { toast(e instanceof Error ? e.message : 'Silinemedi', 'bad') } } }}><Trash2 className="size-4" /></Button>
+              </div>
+            )
+          })}
+        </Card>
+      )}
+  </>
   if (people.length === 0) return (
     <>
       <PageHeader title="Konsey" sub="13 kuramsal merceğin kanıta bağlı okuması." />
+      {archive}
       <Card className="p-6 text-[14px] text-muted">Önce bir kaynak içe aktarıp kişi dosyası aç. <a className="text-accent" href={href('/kaynaklar')}>Kaynaklara git →</a></Card>
     </>
   )
@@ -89,6 +112,7 @@ export default function CouncilPage({ query }: { query: URLSearchParams }) {
   return (
     <>
       <PageHeader title="Konsey" sub="Önce maliyet ve gönderilecek metin gösterilir; onay vermeden hiçbir şey sağlayıcıya gitmez." />
+      {archive}
       {state && !state.provider_ready && <Card className="mb-4 border-warn/40 p-4 text-[13px]">Yapay zekâ sağlayıcısı bağlı değil. <a className="text-accent" href={href('/ayarlar')}>Ayarlar'dan anahtar ekle →</a></Card>}
       <Panel title="Yeni analiz">
         <div className="mb-4 overflow-x-auto"><Tabs tabs={KINDS} value={kind} onChange={(k) => { setKind(k); setSelected(null) }} /></div>
@@ -175,25 +199,6 @@ export default function CouncilPage({ query }: { query: URLSearchParams }) {
         {plan && <PlanCard plan={plan} busy={busy} onStart={start} />}
       </Panel>
 
-      <h2 className="mb-3 mt-10 text-[17px] font-semibold tracking-tight">Geçmiş</h2>
-      {history.loading ? <Spinner /> : (history.data?.length ?? 0) === 0 ? <p className="text-[13px] text-muted">Henüz analiz yok.</p> : (
-        <Card className="divide-y divide-line">
-          {history.data!.map((c) => {
-            const st = STATUS_LABEL[c.status] ?? { text: c.status, tone: 'neutral' as const }
-            const who = c.subject_ids.map((id) => people.find((p) => p.id === id)?.name ?? `#${id}`).join(' × ')
-            return (
-              <div key={c.id} className="flex items-center gap-3 px-4 py-3">
-                <a href={href(`/konsey/${c.id}`)} className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 truncate text-[14px] font-medium">{who}<Badge tone={st.tone}>{st.text}</Badge>{c.running && <span className="pulse-soft size-2 rounded-full bg-accent" />}</div>
-                  <div className="truncate text-[12.5px] text-muted">{c.kind === 'ask' ? `Soru: ${c.question}` : `${c.persona_ids.length} merceğin analizi`} · {dateTime(c.created_at)}</div>
-                </a>
-                <span className="text-[13px] tabular-nums text-muted">{usd(c.spent_usd ?? 0)}</span>
-                <Button variant="ghost" size="sm" aria-label="Sil" onClick={async () => { if (await confirm({ title: 'Bu analiz silinsin mi?', message: 'Analizin tüm mercek çıktıları, moderatör özeti ve genel değerlendirmesi silinir.', confirmLabel: 'Analizi sil' })) { try { await api.councilDelete(c.id); toast('Silindi.'); history.setData((history.data ?? []).filter((x) => x.id !== c.id)) } catch (e) { toast(e instanceof Error ? e.message : 'Silinemedi', 'bad') } } }}><Trash2 className="size-4" /></Button>
-              </div>
-            )
-          })}
-        </Card>
-      )}
     </>
   )
 }

@@ -27,7 +27,7 @@ export function Button({
 
 export function Card({ className, children, ...rest }: { className?: string; children: ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
   return (
-    <div {...rest} className={cn('rounded-[18px] border border-line bg-surface', className)}>
+    <div {...rest} className={cn('joe-card rounded-[18px] border border-line bg-surface', className)}>
       {children}
     </div>
   )
@@ -101,9 +101,9 @@ export function Empty({ icon, title, children, action }: { icon?: ReactNode; tit
 
 export function Spinner({ label }: { label?: string }) {
   return (
-    <div className="flex items-center justify-center gap-2 py-16 text-muted">
-      <Loader2 className="spin size-4" />
-      {label && <span className="text-[13px]">{label}</span>}
+    <div role="status" className="space-y-3 py-8 text-muted">
+      <div className="skeleton h-5 w-1/3 rounded-lg" /><div className="skeleton h-3 rounded"/><div className="skeleton h-3 w-3/4 rounded"/>
+      <span className="text-[13px]">{label??"Yükleniyor…"}</span>
     </div>
   )
 }

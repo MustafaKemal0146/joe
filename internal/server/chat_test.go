@@ -243,3 +243,51 @@ func TestPersonNotesEndpointsRequireSourceAndValidate(t *testing.T) {
 		t.Fatalf("olmayan kişi: %d", rec.Code)
 	}
 }
+
+func TestChatPreviewAndLocalPrivacy(t *testing.T) {
+	srv, h, _, _, _ := councilFixture(t)
+	model := &scriptChat{steps: []llm.Message{say("test")}}
+	srv.ChatModelFactory = func(string, string) (chat.Model, error) { return model, nil }
+	id := newChat(t, h)
+	post := func(body map[string]any, want int) chat.Preview {
+		t.Helper()
+		r := do(h, "POST", "/api/chats/"+id+"/messages", body, nil)
+		if r.Code != want {
+			t.Fatalf("durum %d: %s", r.Code, r.Body)
+		}
+		var p chat.Preview
+		if body["preview"] == true && want == 200 {
+			if err := json.Unmarshal(r.Body.Bytes(), &p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return p
+	}
+	body := map[string]any{"text": "deneme@example.org adresi hakkında ne söyleyebilirsin?", "mask": true, "preview": true}
+	p := post(body, 200)
+	if p.Local || p.Tools || len(p.Messages) != 1 || strings.Contains(p.Messages[0].Content, "@example.org") {
+		t.Fatal("maskeleme")
+	}
+	if rows, _ := srv.Store.ChatMessages(id); len(rows) != 0 {
+		t.Fatal("önizleme mesaj kaydetti")
+	}
+	post(map[string]any{"text": "yerel özel soru", "local": true, "widget": "istatistik", "cap": 0}, 200)
+	body["revision"] = p.Revision
+	body["provider"] = p.Provider
+	body["preview"] = false
+	post(body, 409)
+	body["preview"] = true
+	p = post(body, 200)
+	if len(p.Messages) != 1 {
+		t.Fatal("yerel geçmiş aktarıldı")
+	}
+	body["revision"] = p.Revision
+	body["preview"] = false
+	body["cap"] = 0
+	post(body, 200)
+	if model.n.Load() != 0 {
+		t.Fatal("bütçe veya yerel koruma aşıldı")
+	}
+	body["cap"] = 1000
+	post(body, 400)
+}

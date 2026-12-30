@@ -1,8 +1,8 @@
-import { Command, Database, MessageCircle, MessagesSquare, Radar, GitCompareArrows, LayoutDashboard, Menu, Moon, Network, Search, Settings as Cog, Sparkles, Sun, Users, WifiOff, X } from 'lucide-react'
+import { PanelLeft, Command, Database, MessageCircle, MessagesSquare, Radar, GitCompareArrows, LayoutDashboard, Menu, Moon, Network, Search, Settings as Cog, Sparkles, Sun, Users, WifiOff, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { cn } from '@/lib/cn'
 import { api } from '@/lib/api'
-import { DataProvider, useData } from '@/lib/data'
+import { useAsync, DataProvider, useData } from '@/lib/data'
 import { go, href, useRoute } from '@/lib/router'
 import { Avatar } from '@/components/ui'
 import Home from '@/pages/Home'
@@ -26,7 +26,7 @@ type Theme = 'light' | 'dark' | 'system'
 
 function useTheme() {
   const [theme, setTheme] = useState<Theme>(() => {
-    try { return (localStorage.getItem('joe-theme') as Theme) || 'system' } catch { return 'system' }
+    try { return (localStorage.getItem('joe-theme') as Theme) || 'dark' } catch { return 'system' }
   })
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
@@ -128,24 +128,27 @@ function Sidebar({ route, onNavigate }: { route: string; onNavigate: () => void 
 function Palette({ onClose }: { onClose: () => void }) {
   const { people } = useData()
   const [q, setQ] = useState('')
+  const history = useAsync(()=>api.councils(),[])
   const ref = useRef<HTMLInputElement>(null)
   useEffect(() => ref.current?.focus(), [])
   const items = useMemo(() => {
     const pages = [
       { label: 'Genel bakış', to: '/' }, { label: 'Joe ile konuş', to: '/joe' }, { label: 'Kişiler', to: '/kisiler' }, { label: 'İlişki haritası', to: '/harita' },
-      { label: 'Karşılaştır', to: '/karsilastir' }, { label: 'Konsey', to: '/konsey' }, { label: 'Kaynaklar', to: '/kaynaklar' }, { label: 'Arama', to: '/ara' }, { label: 'OSINT', to: '/osint' }, { label: 'Ayarlar', to: '/ayarlar' },
+      { label: 'Karşılaştır', to: '/karsilastir' }, { label: 'Konsey · Geçmiş raporlar', to: '/konsey' }, { label: 'Kaynaklar', to: '/kaynaklar' }, { label: 'Arama', to: '/ara' }, { label: 'OSINT', to: '/osint' }, { label: 'Ayarlar', to: '/ayarlar' },
     ]
     const ppl = people.map((p) => ({ label: p.name, to: `/kisi/${p.id}`, person: true }))
-    const needle = q.toLocaleLowerCase('tr-TR')
-    return [...pages, ...ppl].filter((i) => i.label.toLocaleLowerCase('tr-TR').includes(needle)).slice(0, 9)
-  }, [q, people])
+    const reports=(history.data??[]).map(c=>({label:'Rapor · '+c.subject_ids.map(id=>people.find(p=>p.id===id)?.name??'—').join(' × ')+' · '+new Date(c.created_at).toLocaleString('tr-TR'),to:'/konsey/'+c.id}))
+    const needle = q.trim().toLocaleLowerCase('tr-TR')
+    return [...pages, ...reports, ...ppl].filter((i) => i.label.toLocaleLowerCase('tr-TR').includes(needle)).slice(0, 80)
+  }, [q, people, history.data])
   const [i, setI] = useState(0)
   useEffect(() => setI(0), [q])
+  useEffect(()=>{ref.current?.parentElement?.querySelector('[aria-current=true]')?.scrollIntoView({block:'nearest'})},[i])
   const run = (to: string) => { go(to); onClose() }
   return (
     <div className="fixed inset-0 z-50 grid place-items-start justify-center bg-black/30 px-4 pt-[14vh] backdrop-blur-sm" onClick={onClose} role="dialog" aria-modal aria-label="Komut paleti">
       <div className="glass w-full max-w-lg overflow-hidden rounded-2xl border border-line shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <input ref={ref} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Sayfa ya da kişi ara…"
+        <input ref={ref} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Sayfa, kişi veya kayıtlı rapor ara…"
           className="h-12 w-full border-b border-line bg-transparent px-4 text-[15px] outline-none"
           onKeyDown={(e) => {
             if (e.key === 'Escape') onClose()
@@ -156,7 +159,7 @@ function Palette({ onClose }: { onClose: () => void }) {
         <ul className="max-h-72 overflow-y-auto p-1.5">
           {items.map((it, idx) => (
             <li key={it.to}>
-              <button onClick={() => run(it.to)} onMouseEnter={() => setI(idx)} className={cn('flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[14px]', idx === i && 'bg-accent-soft')}>
+              <button aria-current={idx===i} onClick={() => run(it.to)} onMouseEnter={() => setI(idx)} className={cn('flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[14px]', idx === i && 'bg-accent-soft')}>
                 {'person' in it ? <Avatar name={it.label} size={20} /> : <Command className="size-4 text-faint" />}
                 {it.label}
               </button>
@@ -173,12 +176,14 @@ function Shell() {
   const route = useRoute()
   const { toasts, dismiss, offline, loaded, state } = useData()
   const [theme, setTheme] = useTheme()
+  const [collapsed,setCollapsed]=useState(false)
   const [menu, setMenu] = useState(false)
   const [palette, setPalette] = useState(false)
   const main = useRef<HTMLElement>(null)
 
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
+      if(document.querySelector(".masked,dialog[open]"))return
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((p) => !p) }
     }
     window.addEventListener('keydown', on)
@@ -207,7 +212,7 @@ function Shell() {
 
   return (
     <div className="flex h-dvh">
-      <aside className="hidden w-60 shrink-0 md:block"><Sidebar route={route.path} onNavigate={() => {}} /></aside>
+      <aside className={collapsed?"hidden":"hidden w-60 shrink-0 md:block"}><Sidebar route={route.path} onNavigate={() => {}} /></aside>
       {menu && (
         <div className="fixed inset-0 z-40 md:hidden" onClick={() => setMenu(false)}>
           <div className="absolute inset-0 bg-black/30" />
@@ -218,6 +223,7 @@ function Shell() {
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface md:rounded-[22px] md:border md:border-line md:shadow-[0_1px_0_rgb(0_0_0/0.03),0_12px_40px_-12px_rgb(0_0_0/0.18)]">
           <header className="glass flex h-12 shrink-0 items-center gap-2 border-b border-line px-3 md:px-5">
             <button className="grid size-8 place-items-center rounded-full text-muted hover:bg-raised md:hidden" onClick={() => setMenu(true)} aria-label="Menüyü aç">{menu ? <X className="size-4" /> : <Menu className="size-4" />}</button>
+            <button aria-label="Kenar çubuğunu aç veya kapat" aria-expanded={!collapsed} onClick={()=>setCollapsed(!collapsed)} className="hidden md:block p-2 rounded-lg hover:bg-raised"><PanelLeft className="size-4"/></button>
             <button onClick={() => setPalette(true)} className="flex h-8 flex-1 items-center gap-2 rounded-full bg-raised px-3 text-left text-[13px] text-faint hover:bg-sunken md:max-w-xs">
               <Search className="size-3.5" /> Ara… <kbd className="ml-auto hidden rounded border border-line px-1.5 text-[11px] sm:block">Ctrl K</kbd>
             </button>
@@ -228,7 +234,7 @@ function Shell() {
             </div>
           </header>
           <main ref={main} className="min-h-0 flex-1 overflow-y-auto">
-            <div className="rise mx-auto max-w-[1080px] px-4 py-6 md:px-8 md:py-8" key={route.path}>
+            <div className="rise mx-auto max-w-[1380px] px-4 py-6 md:px-8 md:py-8" key={route.path}>
               {offline && loaded ? (
                 <div className="flex flex-col items-center py-24 text-center">
                   <WifiOff className="mb-3 size-8 text-faint" />

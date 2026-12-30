@@ -83,6 +83,7 @@ export interface Activity {
 }
 
 export interface Profile {
+  expressions: { weeks: Count[] | null; months: { month: string; total: number; warm: number; conflict: number }[] | null; addresses: Count[] }
   subject: string
   messages: number
   first: string
@@ -149,6 +150,7 @@ export interface ProviderStatus {
   needs_key: boolean; key_url?: string; editable?: boolean; has_key: boolean; active: boolean
 }
 export interface Settings {
+  chat_model?: string; chat_budget_usd: number
   providers: ProviderStatus[]
   active_provider: string
   active_model: string
@@ -271,7 +273,7 @@ export interface Topics {
 
 export interface ChatSession { id: string; title: string; person_id?: number; created_at: string; updated_at: string; spent_usd: number }
 export interface ChatCard { type: 'nav' | 'action'; label?: string; to?: string; action_id?: string; summary?: string; danger?: boolean }
-export interface ChatMeta { cards?: ChatCard[]; tool?: string; routed?: boolean; safety?: string; budget?: boolean }
+export interface ChatMeta { local?: boolean; widget?: string; person?: number; report?: string; cards?: ChatCard[]; tool?: string; routed?: boolean; safety?: string; budget?: boolean }
 export interface ChatMessage { id: number; session_id: string; role: 'user' | 'assistant' | 'tool' | 'notice'; content: string; meta?: ChatMeta; cost_usd: number; created_at: string }
 export interface ChatAction { id: string; session_id: string; tool: string; summary: string; danger: boolean; status: 'pending' | 'claimed' | 'done' | 'rejected' | 'failed'; result?: string }
 export interface ChatDetail { session: ChatSession; messages: ChatMessage[]; actions: ChatAction[]; cap_usd: number }
@@ -311,3 +313,6 @@ export interface MetaView {
   ties: MetaTie[]; hours: number[]; weekday: number[]; events: number; monthly: { month: string; count: number }[]
   follow: { following: number; followers: number; mutual: number; not_following_back: number; fans_not_followed: number }
 }
+
+export interface ChatRequest {text:string;model:string;local:boolean;person:number;report:string;context:string;widget:string;cap:number;mask:boolean;no_history:boolean;provider?:string;revision?:number}
+export interface ChatPreview {local:boolean;provider:string;revision:number;tools:boolean;messages:{role:string;content:string}[];estimate:{known:boolean;high_usd:number;model:string}}

@@ -436,3 +436,21 @@ func TestFirstMessageBecomesTitleOnce(t *testing.T) {
 		t.Fatalf("uzun başlık kısaltılmalı: %q", c.Title)
 	}
 }
+
+func TestMaskedPreviewMatchesRequest(t *testing.T) {
+	e, st, _, model, id := setup(t)
+	sess, _ := st.Chat(id)
+	e.Options = Options{Mask: true, Context: "Seçili kesit: sample@example.org"}
+	const question = "Bu bulguları hangi açılardan ele alabiliriz?"
+	p, err := e.Preview(sess, question)
+	if err != nil || len(model.reqs) != 0 || len(p.Messages) != 2 {
+		t.Fatal("önizleme")
+	}
+	if _, err = e.Turn(context.Background(), id, question); err != nil {
+		t.Fatal(err)
+	}
+	req := model.reqs[0]
+	if len(req.Tools) != 0 || strings.Contains(string(mustJSON(req.Messages)), "sample@example.org") || string(mustJSON(req.Messages[1:])) != string(mustJSON(p.Messages)) {
+		t.Fatal("önizleme ile istek farklı")
+	}
+}

@@ -1,3 +1,6 @@
+import {ReportTools,Copilot} from '@/components/ReportTools'
+import {LiveInsights} from '@/components/Insights'
+import {Timeline} from './PersonPage'
 import { AlertTriangle, ChevronDown, Download, Loader2, RotateCcw, Square } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { CiteToggle, Cites, EvidenceProvider } from '@/components/Evidence'
@@ -82,6 +85,7 @@ function PersonaCard({ o, name, school }: { o: CouncilOutputRow; name: string; s
 }
 
 export default function CouncilSessionPage({ id }: { id: string }) {
+  const [masked,setMasked]=useState(false)
   const { people, toast } = useData()
   const personas = useAsync(() => api.personas(), [])
   const [detail, setDetail] = useState<CouncilDetail | null>(null)
@@ -120,8 +124,37 @@ export default function CouncilSessionPage({ id }: { id: string }) {
     try { await fn(); if (ok) toast(ok); await load() } catch (e) { toast(e instanceof Error ? e.message : 'İşlem başarısız', 'bad') }
   }
 
+  const moderator=mod?.output as ModeratorOutput|undefined
+  const charts=<section className="report-charts">
+    <h2 className="text-lg font-semibold">İletişim grafikleri</h2>
+    <p className="text-sm text-muted">Güncel yerel kaynaklardan hesaplanır. Rapor tarihindeki kapsam farklı olabilir.</p>
+    {s.subject_ids.map((pid,i)=><div key={pid}>
+      <h3 className="mt-4">{masked?'Kişi '+(i+1):people.find(p=>p.id===pid)?.name}</h3>
+      <LiveInsights id={pid} masked={masked}/>
+    </div>)}
+  </section>
+  const controls=<div className="flex gap-2 flex-wrap mb-4 no-print">
+    <Button onClick={()=>setMasked(!masked)} aria-pressed={masked}>{masked?'Tam rapora dön':'Gizlilik maskesi'}</Button>
+    {!masked&&<Button onClick={()=>{
+      const el=document.querySelector<HTMLDetailsElement>('.report details.metrics')
+      if(el){el.open=true;el.scrollIntoView()}
+    }}>Grafiklere git ↓</Button>}
+    <Button onClick={()=>{
+      const closed=Array.from(document.querySelectorAll<HTMLDetailsElement>('main .report details:not([open]):not(.timeline)')).filter(el=>!el.closest('.no-print'))
+      closed.forEach(el=>el.open=true)
+      window.addEventListener('afterprint',()=>closed.forEach(el=>el.open=false),{once:true})
+      window.print()
+    }}>Yazdır / PDF</Button>
+  </div>
+  const overview=<Card className="mb-4 p-4 text-sm space-y-2">
+    <h3>Konsey özeti · {done}/{personaOuts.length} mercek</h3>
+    {moderator&&<p className="text-accent">{moderator.agreements?.length??0} uzlaşı konusu · {moderator.disagreements?.length??0} ayrışma konusu · kayıtlı moderatör değerlendirmesi</p>}
+    <p className="text-muted">Güven, modelin kendi yorumudur. Düşük güven sınırlı dayanak, orta güven birden çok olası yorum, yüksek güven daha güçlü görülen dayanak anlamına gelir. Ölçülmüş olasılık değildir.</p>
+    <p className={verLine?'':'text-warn'}>{verLine??(outputs.some(o=>o.stage==='verify'&&o.status==='failed')?'Kanıt doğrulaması başarısız oldu. İddiaları kaynaklarından kontrol et.':'Kayıtlı doğrulama sonucu yok.')}</p>
+  </Card>
+  if(masked)return <div className="report masked">{controls}<h1>Konsey · Gizli görünüm</h1><p className="mb-4">Yalnızca sayılar ve grafikler gösterilir. Tarihler görünür. Kayıt değişmez.</p>{overview}{charts}</div>
   return (
-    <EvidenceProvider items={s.pack?.items ?? []}>
+    <div className="report"><EvidenceProvider items={s.pack?.items ?? []}>
       <div className="mb-6 flex flex-wrap items-center gap-3">
         <div className="min-w-0 flex-1">
           <a className="text-[13px] text-accent" href={href('/konsey')}>← Konsey</a>
@@ -134,6 +167,8 @@ export default function CouncilSessionPage({ id }: { id: string }) {
         {!detail.running && ['interrupted', 'partial', 'failed', 'canceled'].includes(s.status) && <Button variant="primary" onClick={() => act(() => api.councilResume(id), 'Devam ediyor.')}><RotateCcw className="size-4" /> Devam et</Button>}
       </div>
 
+      {controls}
+      {s.kind!=='ask'&&<>{overview}<ReportTools detail={detail}/></>}
       {s.error && <div className="mb-4"><ErrorNote>{s.error}</ErrorNote></div>}
       <Card className="mb-5 flex gap-3 border-line p-3.5 text-[12.5px] text-muted">
         <AlertTriangle className="mt-0.5 size-4 shrink-0" />
@@ -148,13 +183,17 @@ export default function CouncilSessionPage({ id }: { id: string }) {
           <Digests rows={digests} />
           {mod?.output ? <Moderator o={mod} names={new Map([...byPersona].map(([id, p]) => [id, p.name]))} /> : null}
           <h2 className="mb-3 mt-8 text-[17px] font-semibold tracking-tight">Mercekler <span className="text-[13px] font-normal text-muted">{done}/{s.persona_ids.length}</span></h2>
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="lenses grid gap-4 xl:grid-cols-2">
             {personaOuts.map((o) => <PersonaCard key={o.persona_id} o={o} name={byPersona.get(o.persona_id)?.name ?? o.persona_id} school={byPersona.get(o.persona_id)?.school} />)}
           </div>
         </>
       )}
       {!active && outputs.length === 0 && <Empty title="Çıktı yok" />}
-    </EvidenceProvider>
+      <details className="metrics my-5 border border-line rounded-xl p-4" open>{/* Güncel ölçümler */}
+        <summary>Yerel analiz · grafikler ve dil</summary>{charts}
+      </details>
+      {s.subject_ids.map(pid=><details key={pid} className="timeline no-print my-4"><summary>İlişki zaman çizelgesi · {people.find(p=>p.id===pid)?.name}</summary><Timeline id={pid}/></details>)}
+    </EvidenceProvider></div>
   )
 }
 
@@ -166,9 +205,9 @@ function Synthesis({ o, checks, summaryLine }: { o: CouncilOutputRow; checks?: C
       {(s.sections ?? []).length > 0 ? (
         <div className="space-y-2">
           {s.sections!.map((sec, i) => (
-            <details key={i} open={i < 2} className="group rounded-xl border border-line px-4 py-3">
+            <details id={"bolum"+i} key={i} open={i < 2} className="group rounded-xl border border-line px-4 py-3">
               <summary className="flex cursor-pointer list-none items-center gap-2 text-[15px] font-semibold"><ChevronDown className="size-4 shrink-0 text-muted transition group-open:rotate-180" />{sec.title}<Check id={`s${i + 1}`} checks={checks} /></summary>
-              <div className="mt-2 space-y-3 text-[15px] leading-relaxed">{sec.text.split(/\n{2,}/).map((para, j) => <p key={j}>{para}</p>)}<Cites ids={sec.evidence} /></div>
+              <div className="mt-2 space-y-3 text-[15px] leading-relaxed">{sec.text.split(/\n{2,}/).map((para, j) => <p key={j}>{para}</p>)}<Cites ids={sec.evidence} /></div><Copilot title={sec.title} text={sec.text}/>
             </details>
           ))}
         </div>
@@ -211,12 +250,12 @@ function Moderator({ o, names }: { o: CouncilOutputRow; names: Map<string, strin
   const m = o.output as ModeratorOutput
   const nm = (id: string) => names.get(id) ?? id
   return (
-    <Panel title="Moderatör" hint="Persona çıktılarındaki uzlaşı ve ayrışmalar." className="mb-5">
-      {(m.agreements ?? []).map((a, i) => <p key={i} className="mb-2 text-[13px]"><span className="text-muted">Uzlaşı · </span>{a.point}<Cites ids={a.evidence} /> <span className="text-[11.5px] text-faint">({a.personas.map(nm).join(', ')})</span></p>)}
+    <Panel title="Uzlaşı ve ayrışma" hint="Kayıtlı moderatör yorumları ve görüşleri paylaşan mercekler." className="mb-5">
+      {(m.agreements ?? []).map((a, i) => <p key={i} className="mb-2 text-[13px]"><span className="text-muted">Uzlaşı · </span>{a.point}<Cites ids={a.evidence} /> <span className="text-[11.5px] text-faint">({(a.personas??[]).map(nm).join(', ')})</span></p>)}
       {(m.disagreements ?? []).map((d, i) => (
         <div key={i} className="mb-3 rounded-xl bg-raised p-4 text-[13.5px] leading-relaxed"><b className="text-[14.5px]">{d.topic}</b>
           {d.meaning && <p className="mt-2 rounded-lg bg-surface p-3 text-[13px]"><span className="font-semibold">Bu ne demek? </span>{d.meaning}</p>}
-          {d.positions.map((p, j) => <p key={j} className="mt-3"><span className="font-semibold">{nm(p.persona)}: </span>{p.view}<Cites ids={p.evidence} /></p>)}</div>
+          {(d.positions??[]).map((p, j) => <p key={j} className="mt-3"><span className="font-semibold">{nm(p.persona)}: </span>{p.view}<Cites ids={p.evidence} /></p>)}</div>
       ))}
       <List items={m.gaps} title="Eksik kalanlar" />
       <Violations o={o} />

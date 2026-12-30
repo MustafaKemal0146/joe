@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,11 +26,14 @@ func (notReady) Chat(context.Context, llm.Request) (llm.Message, llm.Usage, erro
 	return llm.Message{}, llm.Usage{}, errors.New("yapay zekâ sağlayıcısı hazır değil: Ayarlar'dan anahtar ekle. Kısa komutlar (kişiler, kaynaklar, harcama, harita) anahtarsız çalışır")
 }
 
-func (s *Server) chatEngine() *chat.Engine {
+func (s *Server) chatEngine(selected string) *chat.Engine {
 	cfg := s.Cfg.Get()
 	name := cfg.ChatModel
 	if name == "" {
 		name = cfg.ActiveModel
+	}
+	if selected != "" {
+		name = selected
 	}
 	var model chat.Model = notReady{}
 	switch {
@@ -280,18 +284,57 @@ func (s *Server) chatDelete(w http.ResponseWriter, r *http.Request) {
 func (s *Server) chatSend(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var body struct {
-		Text string `json:"text"`
+		Text     string   `json:"text"`
+		Model    string   `json:"model"`
+		Cap      *float64 `json:"cap"`
+		Preview  bool     `json:"preview"`
+		Revision *int64   `json:"revision"`
+		Provider string   `json:"provider"`
+		chat.Options
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	if _, err := s.Store.Chat(id); err != nil {
+	s.chatMu.Lock()
+	defer s.chatMu.Unlock()
+	sess, err := s.Store.Chat(id)
+	if err != nil {
 		fail(w, 404, "sohbet bulunamadı")
+		return
+	}
+	cfg := s.Cfg.Get()
+	if body.Model != "" && body.Model != cfg.ChatModel && body.Model != cfg.ActiveModel && !slices.Contains(llm.KnownModels(cfg.ActiveProvider), body.Model) {
+		fail(w, 400, "geçersiz model")
+		return
+	}
+	eng := s.chatEngine(body.Model)
+	eng.Options = body.Options
+	if body.Cap != nil {
+		if *body.Cap < 0 || *body.Cap > eng.CapUSD {
+			fail(w, 400, "sohbet sınırı ayarlardaki tavanı aşamaz")
+			return
+		}
+		eng.CapUSD = *body.Cap
+	}
+	if body.Widget != "" {
+		eng.Options.Local = true
+	}
+	plan, err := eng.Preview(sess, body.Text)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	if body.Preview {
+		writeJSON(w, 200, plan)
+		return
+	}
+	if body.Revision != nil && (*body.Revision != plan.Revision || body.Provider != plan.Provider) {
+		fail(w, 409, "sohbet veya sağlayıcı değişti, tekrar önizle")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
 	defer cancel()
-	added, err := s.chatEngine().Turn(ctx, id, body.Text)
+	added, err := eng.Turn(ctx, id, body.Text)
 	out := map[string]any{"messages": added}
 	if err != nil {
 		if len(added) == 0 { // doğrulama hatası: mesaj kaydedilmedi
@@ -312,7 +355,7 @@ func (s *Server) chatSend(w http.ResponseWriter, r *http.Request) {
 func (s *Server) chatAction(confirm bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, aid := r.PathValue("id"), r.PathValue("aid")
-		eng := s.chatEngine()
+		eng := s.chatEngine("")
 		var err error
 		if confirm {
 			_, err = eng.Confirm(r.Context(), id, aid)
